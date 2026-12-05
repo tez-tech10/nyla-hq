@@ -2,6 +2,21 @@
 
 ## 1. First-time setup
 
+### Fast path: one script does Telegram and Railway
+The Railway project "Nyla HQ" (Postgres, `hq-core`, `hermes`, the `/opt/data` volume, the public domain and the shared secret) already exists. `scripts/setup_telegram.py` does everything else from your own Telegram account:
+
+1. Install Python 3.10+, then `pip install telethon`.
+2. Get `api_id` and `api_hash` at https://my.telegram.org → API development tools.
+3. Create a Railway project token: Nyla HQ → Settings → Tokens → environment `production`.
+4. Have ready: Anthropic key, xAI key, OnlyMonster API key (webhook secret optional, can be added later).
+5. Run `python scripts/setup_telegram.py`. It logs in to Telegram (code sent to your app), creates the 19 bots, sets privacy off and descriptions, creates the 5 groups, adds bots as admins, adds Nyla, and writes every variable into Railway.
+6. In @BotFather, switch on **Bot-to-Bot Communication Mode** for the HQ bot (and Atlas). This setting has no chat command, so the script can't do it.
+7. Tell Claude it's done: the GitHub source is then connected and both services deploy.
+
+The script is safe to re-run; it skips finished steps. Telegram allows 20 bots per account, so if you already own more than one bot, delete unused ones first or run it from a second account. Delete `nyla_hq_setup_state.json` and `nyla_hq_setup.session` afterwards: they hold the bot tokens and a login to your account.
+
+The manual steps below do the same thing by hand.
+
 ### Telegram (19 bots, 5 groups)
 1. In @BotFather create 19 bots: one per agent in `agents.json` (17 + Penny Desk) and the HQ bot. Suggested usernames: `NylaHQ_Atlas_bot` … `NylaHQ_PennyDesk_bot`, `NylaHQ_HQ_bot`.
 2. For every bot: **Bot Settings → Group Privacy → Turn off**, and turn **Bot-to-Bot Communication Mode on**.
