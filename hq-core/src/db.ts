@@ -1,0 +1,56 @@
+import pg from "pg";
+import { readdirSync, readFileSync, existsSync } from "node:fs";
+import { resolve } from "node:path";
+import { config } from "./config.js";
+
+export const pool = new pg.Pool({
+  connectionString: config.databaseUrl,
+  max: 10,
+  idleTimeoutMillis: 30_000,
+});
+
+export async function query<T extends pg.QueryResultRow = pg.QueryResultRow>(
+  sql: string,
+  params: unknown[] = [],
+): Promise<T[]> {
+  const result = await pool.query<T>(sql, params);
+  return result.rows;
+}
+
+function migrationsDir(): string {
+  const candidates = [process.env.MIGRATIONS_DIR, "/app/migrations", resolve(process.cwd(), "migrations")].filter(
+    Boolean,
+  ) as string[];
+  const hit = candidates.find((p) => existsSync(p));
+  if (!hit) throw new Error("migrations directory not found");
+  return hit;
+}
+
+/** Applies every *.sql file in order, once, inside a transaction each. */
+export async function migrate(log: (msg: string) => void): Promise<void> {
+  await pool.query(`CREATE TABLE IF NOT EXISTS schema_migrations (
+    name text PRIMARY KEY,
+    applied_at timestamptz NOT NULL DEFAULT now()
+  )`);
+  const dir = migrationsDir();
+  const files = readdirSync(dir).filter((f) => f.endsWith(".sql")).sort();
+  const done = new Set((await query<{ name: string }>("SELECT name FROM schema_migrations")).map((r) => r.name));
+
+  for (const file of files) {
+    if (done.has(file)) continue;
+    const sql = readFileSync(resolve(dir, file), "utf8");
+    const client = await pool.connect();
+    try {
+      await client.query("BEGIN");
+      await client.query(sql);
+      await client.query("INSERT INTO schema_migrations (name) VALUES ($1)", [file]);
+      await client.query("COMMIT");
+      log(`migration applied: ${file}`);
+    } catch (err) {
+      await client.query("ROLLBACK");
+      throw new Error(`migration ${file} failed: ${(err as Error).message}`);
+    } finally {
+      client.release();
+    }
+  }
+}

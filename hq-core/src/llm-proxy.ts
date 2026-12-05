@@ -1,0 +1,157 @@
+import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
+import { Readable, Transform } from "node:stream";
+import type { ReadableStream as WebReadableStream } from "node:stream/web";
+import { config } from "./config.js";
+import { getAgent, verifyToken } from "./agents.js";
+import { budgetFor, costCents, recordUsage, UsageSniffer } from "./usage.js";
+
+type Provider = "anthropic" | "xai";
+
+const HOP_BY_HOP = new Set([
+  "host",
+  "connection",
+  "content-length",
+  "transfer-encoding",
+  "keep-alive",
+  "upgrade",
+  "proxy-authorization",
+  "accept-encoding",
+  "x-api-key",
+  "authorization",
+]);
+const DROP_FROM_RESPONSE = new Set(["content-length", "content-encoding", "transfer-encoding", "connection"]);
+
+function presentedToken(req: FastifyRequest): string | undefined {
+  const apiKey = req.headers["x-api-key"];
+  if (typeof apiKey === "string" && apiKey) return apiKey;
+  const auth = req.headers.authorization;
+  if (auth?.toLowerCase().startsWith("bearer ")) return auth.slice(7).trim();
+  return undefined;
+}
+
+function providerError(provider: Provider, status: number, message: string, reply: FastifyReply) {
+  const body =
+    provider === "anthropic"
+      ? { type: "error", error: { type: "invalid_request_error", message } }
+      : { error: { type: "invalid_request_error", message } };
+  return reply.code(status).send(body);
+}
+
+/**
+ * Pass-through proxy for Anthropic and xAI. Hermes points ANTHROPIC_BASE_URL / XAI_BASE_URL
+ * at /llm/<agent>/<provider>; we check the agent's token and budget, swap in the real key,
+ * stream the answer back untouched, and log tokens and cost per agent.
+ */
+export async function registerLlmProxy(app: FastifyInstance): Promise<void> {
+  // Keep bodies as raw buffers in this scope so they are forwarded byte for byte.
+  app.removeAllContentTypeParsers();
+  app.addContentTypeParser("*", { parseAs: "buffer", bodyLimit: 32 * 1024 * 1024 }, (_req, body, done) =>
+    done(null, body),
+  );
+
+  app.all<{ Params: { agent: string; provider: string; "*": string } }>(
+    "/llm/:agent/:provider/*",
+    async (req, reply) => {
+      const { agent: agentId, provider: rawProvider } = req.params;
+      const provider = rawProvider as Provider;
+      if (provider !== "anthropic" && provider !== "xai") return reply.code(404).send({ error: "unknown provider" });
+
+      const agent = getAgent(agentId);
+      if (!agent || !verifyToken("proxy", agentId, presentedToken(req))) {
+        return providerError(provider, 401, "Nyla HQ proxy: invalid agent token.", reply);
+      }
+      const realKey = provider === "anthropic" ? config.anthropicKey : config.xaiKey;
+      if (!realKey) return providerError(provider, 503, `Nyla HQ proxy: no ${provider} key configured.`, reply);
+
+      const budget = await budgetFor(agentId);
+      if (budget.blocked) {
+        return providerError(
+          provider,
+          400,
+          `Nyla HQ daily AI budget reached for ${agent.name} ($${(budget.spentCents / 100).toFixed(2)} of $${(
+            budget.capCents / 100
+          ).toFixed(2)}). It resets at 00:00 UTC; Tez can raise it in agent_budgets.`,
+          reply,
+        );
+      }
+
+      const upstreamBase = provider === "anthropic" ? config.anthropicUpstream : config.xaiUpstream;
+      const search = req.url.includes("?") ? req.url.slice(req.url.indexOf("?")) : "";
+      const target = `${upstreamBase.replace(/\/$/, "")}/${req.params["*"]}${search}`;
+
+      const headers: Record<string, string> = {};
+      for (const [k, v] of Object.entries(req.headers)) {
+        if (HOP_BY_HOP.has(k.toLowerCase()) || v === undefined) continue;
+        headers[k] = Array.isArray(v) ? v.join(", ") : v;
+      }
+      headers["accept-encoding"] = "identity";
+      if (provider === "anthropic") headers["x-api-key"] = realKey;
+      else headers["authorization"] = `Bearer ${realKey}`;
+
+      const body = req.body instanceof Buffer && req.body.length ? req.body : undefined;
+      let requestedModel: string | undefined;
+      if (body) {
+        try {
+          requestedModel = JSON.parse(body.toString("utf8"))?.model;
+        } catch {
+          /* not JSON */
+        }
+      }
+
+      let upstream: Response;
+      try {
+        upstream = await fetch(target, {
+          method: req.method,
+          headers,
+          body: req.method === "GET" || req.method === "HEAD" ? undefined : body,
+          signal: AbortSignal.timeout(15 * 60 * 1000),
+        });
+      } catch (err) {
+        req.log.error({ err, agent: agentId }, "llm upstream failed");
+        return providerError(provider, 502, "Nyla HQ proxy: upstream unreachable.", reply);
+      }
+
+      reply.code(upstream.status);
+      upstream.headers.forEach((value, key) => {
+        if (!DROP_FROM_RESPONSE.has(key.toLowerCase())) reply.header(key, value);
+      });
+
+      const sniffer = new UsageSniffer(upstream.headers.get("content-type") ?? "");
+      const finish = () => {
+        const usage = sniffer.finish();
+        if (usage.input + usage.output === 0 && upstream.status >= 400) return;
+        const kind = agent.model;
+        recordUsage({
+          agent: agentId,
+          provider,
+          model: requestedModel ?? sniffer.model,
+          usage,
+          cost: costCents(kind, usage),
+          status: upstream.status,
+        }).catch((err) => req.log.error({ err }, "failed to record usage"));
+      };
+
+      if (!upstream.body) {
+        finish();
+        return reply.send();
+      }
+      // A Transform only flows once Fastify reads it, so no chunk is lost and none is delayed.
+      const tap = new Transform({
+        transform(chunk: Buffer, _enc, cb) {
+          sniffer.push(chunk);
+          cb(null, chunk);
+        },
+        flush(cb) {
+          finish();
+          cb();
+        },
+      });
+      const stream = Readable.fromWeb(upstream.body as unknown as WebReadableStream<Uint8Array>);
+      stream.on("error", (err) => {
+        req.log.warn({ err, agent: agentId }, "llm stream error");
+        tap.destroy(err);
+      });
+      return reply.send(stream.pipe(tap));
+    },
+  );
+}

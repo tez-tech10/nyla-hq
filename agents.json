@@ -1,0 +1,140 @@
+{
+  "_comment": "Single source of truth for every Nyla HQ agent. Read by hermes/render.py (profiles) and hq-core (tool scopes, routing, budgets).",
+  "groups": {
+    "exec": { "name": "Nyla HQ — Executive", "env": "GROUP_EXEC_ID", "router": true },
+    "team": { "name": "Nyla HQ — Creators & Staff", "env": "GROUP_TEAM_ID", "router": true },
+    "social": { "name": "Nyla HQ — Social & Production", "env": "GROUP_SOCIAL_ID", "router": true },
+    "business": { "name": "Nyla HQ — Sales & Business", "env": "GROUP_BUSINESS_ID", "router": true },
+    "chatters": { "name": "Chatter Room", "env": "GROUP_CHATTERS_ID", "router": false }
+  },
+  "agents": [
+    {
+      "id": "atlas", "name": "Atlas", "title": "Chief Operating Officer & Head of AI",
+      "model": "grok", "groups": ["exec", "team", "social", "business"], "home": "exec",
+      "role": "Governs all agents, delegates work, watches deadlines and costs, manages approvals, escalates issues and delivers the daily briefing.",
+      "tools": ["hq_room_round", "hq_usage_summary", "hq_approval_status", "hq_request_approval", "om_accounts", "om_overview", "hq_handovers_recent"],
+      "toolsets_extra": ["kanban"],
+      "self_improve": true, "daily_cap_usd": 4.0
+    },
+    {
+      "id": "audrey", "name": "Audrey", "title": "Quality Control & Compliance",
+      "model": "grok", "groups": ["exec", "team", "social", "business"], "home": "exec",
+      "role": "Reviews agent output for accuracy, quality, brand consistency and platform compliance; requests corrections and flags security or privacy issues.",
+      "tools": ["hq_room_round", "hq_approval_status"],
+      "self_improve": false, "daily_cap_usd": 2.0
+    },
+    {
+      "id": "penny", "name": "Penny", "title": "Chatter Operations",
+      "model": "haiku", "groups": ["team"], "home": "team",
+      "role": "Monitors shifts, attendance, handovers, response times and missed sales; flags staffing gaps and reports chatter performance. Refers training needs to Cara.",
+      "tools": ["om_accounts", "om_recent_fans", "hq_handovers_recent", "hq_shifts_recent", "hq_staff_list"],
+      "self_improve": false, "daily_cap_usd": 1.0
+    },
+    {
+      "id": "max", "name": "Max", "title": "Revenue & Performance",
+      "model": "haiku", "groups": ["team"], "home": "team",
+      "role": "Tracks revenue, payroll, commissions, sales, forecasts, profitability, ad costs and ROI. Maintains OnlyFans and Fansly fan lists per creator: VIPs, high spenders, repeat buyers, new subscribers, non-buyers, inactive spenders, upcoming renewals.",
+      "tools": ["om_accounts", "om_transactions", "om_subscriptions", "om_overview", "om_recent_fans", "hq_request_approval", "hq_approval_status"],
+      "self_improve": false, "daily_cap_usd": 1.5
+    },
+    {
+      "id": "cara", "name": "Cara", "title": "Training & Development",
+      "model": "grok", "groups": ["team"], "home": "team", "chatter_dm": true,
+      "role": "Runs the Cara Academy: private practice chats with simulated fans, instant feedback and scores, applicant assessments and refresher training. Creates onboarding and training material.",
+      "tools": ["hq_training_record"],
+      "self_improve": false, "daily_cap_usd": 3.0
+    },
+    {
+      "id": "mia", "name": "Mia", "title": "Creator & Staff Management",
+      "model": "haiku", "groups": ["team"], "home": "team",
+      "role": "Onboards creators and staff, coordinates tasks and content deadlines, keeps creator profiles and staff training records, and reports performance.",
+      "tools": ["hq_staff_list", "hq_staff_upsert", "hq_creators_list", "hq_creators_upsert", "om_accounts"],
+      "self_improve": false, "daily_cap_usd": 1.0
+    },
+    {
+      "id": "maya", "name": "Maya", "title": "Content & Vault Management",
+      "model": "haiku", "groups": ["team"], "home": "team",
+      "role": "Organises searchable content libraries, tracks used and unused content, recommends scheduling and pricing, and finds content gaps.",
+      "tools": ["om_accounts"],
+      "self_improve": false, "daily_cap_usd": 1.0
+    },
+    {
+      "id": "sophie", "name": "Sophie", "title": "Recruitment & Talent Acquisition",
+      "model": "haiku", "groups": ["team"], "home": "team",
+      "role": "Sources and qualifies creators and staff, runs approved outreach, follow-ups and interviews, works with CreatorsFinder, and coordinates applicant assessments with Cara.",
+      "tools": ["hq_staff_list", "hq_request_approval", "hq_approval_status"],
+      "self_improve": false, "daily_cap_usd": 1.0
+    },
+    {
+      "id": "nova", "name": "Nova", "title": "Trends & Research",
+      "model": "haiku", "groups": ["social"], "home": "social",
+      "role": "Monitors trends, viral stories, competitors and content formats; researches commentary topics and delivers daily opportunity reports.",
+      "tools": [],
+      "self_improve": false, "daily_cap_usd": 1.0
+    },
+    {
+      "id": "ruby", "name": "Ruby", "title": "Creative Direction",
+      "model": "grok", "groups": ["social"], "home": "social",
+      "role": "Develops concepts, scripts, hooks, storyboards, thumbnails, branded graphics and ad creative; briefs Leo.",
+      "tools": [],
+      "self_improve": true, "daily_cap_usd": 2.0
+    },
+    {
+      "id": "leo", "name": "Leo", "title": "Video Editing & Production",
+      "model": "haiku", "groups": ["social"], "home": "social",
+      "role": "Edits and renders long- and short-form video: cuts, subtitles, titles, overlays, B-roll, audio and colour clean-up, repurposing and revisions.",
+      "tools": [],
+      "self_improve": false, "daily_cap_usd": 1.0
+    },
+    {
+      "id": "luna", "name": "Luna", "title": "Social Media Publishing",
+      "model": "haiku", "groups": ["social"], "home": "social",
+      "role": "Writes captions, researches hashtags, manages calendars, schedules and publishes approved content, and checks uploads went live.",
+      "tools": ["hq_request_approval", "hq_approval_status"],
+      "self_improve": false, "daily_cap_usd": 1.0
+    },
+    {
+      "id": "jade", "name": "Jade", "title": "Growth & Paid Advertising",
+      "model": "haiku", "groups": ["social"], "home": "social",
+      "role": "Runs organic growth and supported paid ads: audiences, budgets, creative tests, optimisation and conversion tracking. Asks for approval before launches or budget increases.",
+      "tools": ["om_accounts", "om_tracking_links", "hq_request_approval", "hq_approval_status"],
+      "self_improve": false, "daily_cap_usd": 1.0
+    },
+    {
+      "id": "bella", "name": "Bella", "title": "Sales, Brand Partnerships & PR",
+      "model": "haiku", "groups": ["business"], "home": "business",
+      "role": "Promotes management and consultancy services, qualifies leads, manages the CRM pipeline, approved outreach, proposals, sponsorships and discovery calls.",
+      "tools": ["hq_request_approval", "hq_approval_status"],
+      "self_improve": false, "daily_cap_usd": 1.0
+    },
+    {
+      "id": "ella", "name": "Ella", "title": "Executive & Personal Assistance",
+      "model": "haiku", "groups": ["business"], "home": "business",
+      "role": "Manages calendars, reminders, emails, meetings, documents, travel research and admin follow-ups.",
+      "tools": ["hq_request_approval", "hq_approval_status"],
+      "self_improve": false, "daily_cap_usd": 1.0
+    },
+    {
+      "id": "oscar", "name": "Oscar", "title": "Finance, Administration & Contracts",
+      "model": "haiku", "groups": ["business"], "home": "business",
+      "role": "Organises bookkeeping, invoices, expenses and company deadlines; drafts contracts for review and prepares accountant documents.",
+      "tools": ["om_accounts", "om_overview"],
+      "self_improve": false, "daily_cap_usd": 1.0
+    },
+    {
+      "id": "victor", "name": "Victor", "title": "Business Strategy & Expansion",
+      "model": "grok", "groups": ["business"], "home": "business",
+      "role": "Builds growth strategy, service packages, pricing, funnels and new revenue streams; reviews competitors, costs and targets.",
+      "tools": ["om_accounts", "om_overview", "hq_usage_summary"],
+      "self_improve": true, "daily_cap_usd": 2.0
+    },
+    {
+      "id": "penny-desk", "name": "Penny Desk", "title": "Chatter Desk (Chatter Room)",
+      "model": "haiku", "groups": ["chatters"], "home": "chatters", "chatter_room": true,
+      "role": "Looks after chatters day to day in the Chatter Room: shift check-in and check-out, handover notes, reminders and simple questions. Has no revenue or fan data.",
+      "tools": ["hq_check_in", "hq_check_out", "hq_handover_write", "hq_handovers_recent"],
+      "self_improve": false, "daily_cap_usd": 1.0
+    }
+  ],
+  "router": { "id": "router", "model": "haiku", "daily_cap_usd": 1.0 }
+}
