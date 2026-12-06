@@ -63,6 +63,7 @@ export const config = {
   omToken: env("OM_API_TOKEN"),
   omBaseUrl: env("OM_BASE_URL", "https://omapi.onlymonster.ai"),
   omWebhookSecret: env("OM_WEBHOOK_SECRET"),
+  timezone: env("HQ_TIMEZONE", "Asia/Riyadh"),
 
   hqBotToken: env("TG_HQ_TOKEN"),
   nylaTgId: requireEnv("NYLA_TG_ID"),

@@ -4,7 +4,16 @@ import { config } from "./config.js";
 import { query } from "./db.js";
 import { agentForBotUsername, groupChatIds, groupKeyForChat, groups, mentionFor, getAgent } from "./agents.js";
 import { routeQuestion } from "./router.js";
-import { decide, execute, getApproval, markPosted, unpostedApprovals, type ApprovalRow } from "./approvals.js";
+import {
+  decide,
+  execute,
+  getApproval,
+  markCardUpdated,
+  markPosted,
+  reviewedSincePosted,
+  unpostedApprovals,
+  type ApprovalRow,
+} from "./approvals.js";
 
 type Log = { info: (o: unknown, m?: string) => void; error: (o: unknown, m?: string) => void };
 
@@ -44,12 +53,20 @@ function approvalText(row: ApprovalRow): string {
     row.status === "pending"
       ? "Waiting for Nyla or Tez"
       : `${row.status.toUpperCase()}${row.decided_by ? ` by ${row.decided_by}` : ""}`;
+  const review = row.review_status
+    ? `<b>Audrey:</b> ${{ approved: "✅ looks right", changes: "✏️ needs changes", blocked: "⛔ do not approve" }[row.review_status]}` +
+      (row.review_notes ? ` — ${escapeHtml(row.review_notes.slice(0, 600))}` : "") +
+      "\n"
+    : row.status === "pending"
+      ? "<b>Audrey:</b> not reviewed yet\n"
+      : "";
   const result = row.result ? `\n<b>Result:</b> <code>${escapeHtml(JSON.stringify(row.result).slice(0, 600))}</code>` : "";
   return (
     `<b>Approval #${row.id}</b> · ${escapeHtml(agent)}\n` +
     `${escapeHtml(row.summary)}\n` +
     `<b>Action:</b> <code>${escapeHtml(row.action)}</code>\n` +
     (payload !== "{}" ? `<b>Details:</b> <code>${escapeHtml(payload.slice(0, 1200))}</code>\n` : "") +
+    review +
     `<b>Status:</b> ${escapeHtml(status)}${result}`
   );
 }
@@ -200,6 +217,64 @@ export function startHqBot(log: Log): { stop: () => Promise<void> } | undefined 
     }
   }, 5_000);
 
+  // Audrey's verdicts land after a card is posted: refresh those cards in place.
+  const reviewTimer = setInterval(async () => {
+    try {
+      for (const row of await reviewedSincePosted()) {
+        const keyboard = new InlineKeyboard().text("✅ Approve", `ap:${row.id}:yes`).text("❌ Deny", `ap:${row.id}:no`);
+        await bot.api
+          .editMessageText(String(row.tg_chat_id), Number(row.tg_message_id), approvalText(row), {
+            parse_mode: "HTML",
+            reply_markup: keyboard,
+          })
+          .catch((err) => log.error({ err, id: row.id }, "approval card refresh failed"));
+        await markCardUpdated(row.id);
+      }
+    } catch (err) {
+      log.error({ err }, "review refresh failed");
+    }
+  }, 15_000);
+
+  // Monday training report from Cara Academy results (posted by the HQ bot, no LLM cost).
+  const teamChat = groupChatIds.team;
+  const trainingTimer = setInterval(async () => {
+    if (!teamChat) return;
+    try {
+      const [due] = await query<{ week: string }>(
+        `SELECT to_char(date_trunc('week', now() AT TIME ZONE $1), 'YYYY-MM-DD') AS week
+          WHERE extract(isodow FROM now() AT TIME ZONE $1) = 1 AND extract(hour FROM now() AT TIME ZONE $1) >= 10
+            AND NOT EXISTS (SELECT 1 FROM settings WHERE key = 'training_report_week'
+                             AND value = to_char(date_trunc('week', now() AT TIME ZONE $1), 'YYYY-MM-DD'))`,
+        [config.timezone],
+      );
+      if (!due) return;
+      await query(
+        `INSERT INTO settings (key, value) VALUES ('training_report_week', $1)
+         ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now()`,
+        [due.week],
+      );
+      const rows = await query<{ name: string; sessions: number; avg: string; best: number; last: number; refreshers: number; assessments: number }>(
+        `SELECT name, COUNT(*)::int AS sessions, ROUND(AVG(score)) AS avg, MAX(score) AS best,
+                (ARRAY_AGG(score ORDER BY created_at DESC))[1] AS last,
+                COUNT(*) FILTER (WHERE refresher_assigned)::int AS refreshers,
+                COUNT(*) FILTER (WHERE kind = 'assessment')::int AS assessments
+           FROM training_sessions WHERE created_at >= now() - interval '7 days'
+          GROUP BY name ORDER BY avg DESC`,
+      );
+      const lines = rows.length
+        ? rows.map(
+            (r) =>
+              `• ${escapeHtml(r.name)}: ${r.sessions} session${r.sessions === 1 ? "" : "s"}, avg ${r.avg}, last ${r.last}` +
+              (r.assessments ? `, ${r.assessments} assessment` : "") +
+              (r.refreshers ? ` — refresher assigned` : ""),
+          )
+        : ["No practice sessions this week."];
+      await bot.api.sendMessage(teamChat, `<b>Cara Academy — last 7 days</b>\n${lines.join("\n")}`, { parse_mode: "HTML" });
+    } catch (err) {
+      log.error({ err }, "training report failed");
+    }
+  }, 10 * 60_000);
+
   const roundTimer = setInterval(async () => {
     try {
       const due = await query<{ id: string; chat_id: string }>(
@@ -227,6 +302,8 @@ export function startHqBot(log: Log): { stop: () => Promise<void> } | undefined 
     stop: async () => {
       clearInterval(approvalTimer);
       clearInterval(roundTimer);
+      clearInterval(reviewTimer);
+      clearInterval(trainingTimer);
       await bot.stop();
     },
   };

@@ -2,6 +2,9 @@ import type { FastifyInstance } from "fastify";
 import { createHash, createHmac, timingSafeEqual } from "node:crypto";
 import { config } from "./config.js";
 import { query } from "./db.js";
+import { requestAccountSync } from "./sync.js";
+
+type Log = { info: (o: unknown, m?: string) => void; error: (o: unknown, m?: string) => void };
 
 const MAX_AGE_MS = 60 * 60 * 1000; // OnlyMonster retries quickly; anything older is refused.
 
@@ -17,7 +20,7 @@ export function signatureValid(secret: string, timestamp: string, rawBody: Buffe
   return expected.length === given.length && timingSafeEqual(expected, given);
 }
 
-async function processEvent(eventId: string, payload: any): Promise<void> {
+async function processEvent(eventId: string, payload: any, log: Log): Promise<void> {
   // Phase 0: keep connected accounts in sync from any event that carries one.
   // Phase 1 maps transactions, PPV, tips and subscriptions into their tables.
   const account = payload?.account;
@@ -27,6 +30,9 @@ async function processEvent(eventId: string, payload: any): Promise<void> {
        VALUES ($1,$2,$3) ON CONFLICT (om_account_id) DO NOTHING`,
       [account.platform, String(account.account_id), String(account.platform_account_id)],
     );
+    // A sale, tip or new sub just happened: pull that account's transactions soon (debounced),
+    // instead of waiting for the 30-minute sync.
+    requestAccountSync(String(account.account_id), log);
   }
   await query(`UPDATE webhook_events SET processed_at = now() WHERE id = $1`, [eventId]);
 }
@@ -67,7 +73,7 @@ export async function registerWebhooks(app: FastifyInstance): Promise<void> {
     // Answer fast (OnlyMonster times out after 15 s); process after replying.
     reply.code(200).send({ ok: true, duplicate: !row });
     if (row) {
-      processEvent(row.id, body?.payload).catch(async (err) => {
+      processEvent(row.id, body?.payload, req.log).catch(async (err) => {
         req.log.error({ err, type }, "webhook processing failed");
         await query(`UPDATE webhook_events SET error = $2 WHERE id = $1`, [row.id, String(err?.message ?? err)]);
       });

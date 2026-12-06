@@ -5,6 +5,7 @@ import { registerLlmProxy } from "./llm-proxy.js";
 import { registerMcp, checkToolScopes } from "./mcp.js";
 import { registerWebhooks } from "./webhooks.js";
 import { startHqBot } from "./hq-bot.js";
+import { startSyncScheduler } from "./sync.js";
 import { agents, groupChatIds } from "./agents.js";
 
 async function main() {
@@ -46,9 +47,11 @@ async function main() {
   }
 
   const hqBot = startHqBot(app.log);
+  const stopSync = config.omToken ? startSyncScheduler(app.log) : (app.log.warn("OM_API_TOKEN not set: OnlyMonster sync is off"), () => undefined);
 
   const shutdown = async (signal: string) => {
     app.log.info({ signal }, "shutting down");
+    stopSync();
     await hqBot?.stop().catch(() => undefined);
     await app.close().catch(() => undefined);
     await pool.end().catch(() => undefined);

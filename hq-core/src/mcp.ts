@@ -2,7 +2,7 @@ import type { FastifyInstance } from "fastify";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import { agents, getAgent, verifyToken } from "./agents.js";
-import { TOOLS } from "./tools.js";
+import { TOOLS } from "./tools/index.js";
 import { OnlyMonsterError } from "./onlymonster.js";
 
 const MAX_RESULT_CHARS = 60_000;

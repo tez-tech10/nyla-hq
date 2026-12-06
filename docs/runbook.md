@@ -38,16 +38,44 @@ The manual steps below do the same thing by hand.
 3. Add service **hermes** from this repo. *Config-as-code path* `hermes/railway.json`. Add a **volume** mounted at `/opt/data`.
 4. Variables: copy `.env.example`. Put shared ones in *Shared Variables*, the rest on each service. `DATABASE_URL` on hq-core = `${{Postgres.DATABASE_URL}}`.
 5. hq-core → *Networking* → generate a public domain (only `/webhooks/*` and `/health` matter publicly).
-6. Deploy hq-core first (it creates the tables), then hermes.
+6. Add a **bucket** (Leo's finished videos), then service **leo-render** from this repo with *Config-as-code path* `leo-render/railway.json`. Give it `DATABASE_URL`, the bucket variables and one transcription key (see `.env.example`). No public domain needed.
+7. Deploy hq-core first (it creates the tables), then hermes and leo-render.
 
 ### OnlyMonster
-1. API key: read permissions for accounts, dashboard, traffic metrics, members, metrics, fans, chat messages and vault, plus `traffic_links.edit`. **Leave all send, mass-message, campaign, subscribe and payout permissions off.** Put it in `OM_API_TOKEN`.
-2. Webhook (API → Webhooks): URL `https://<hq-core domain>/webhooks/onlymonster`, events `chat.message`, `chat.message_sent`, `fans.ppv.purchased`, `fans.subscription.new_subscriber`, `fans.tip.received`, `accounts.transaction.created`. Copy the secret into `OM_WEBHOOK_SECRET`.
+1. API key: read permissions for accounts, dashboard, traffic metrics, members, team metrics (`team_metrics.view`), fans and vault (`media_uploader.manage`; hq-core only reads), plus `traffic_links.edit` for approved links. Chat messages are **not** needed: reading them marks chats as read on OnlyFans, so no agent uses them. **Leave all send, mass-message, campaign, subscribe and payout permissions off.** Put it in `OM_API_TOKEN`.
+2. Webhook (API → Webhooks): URL `https://<hq-core domain>/webhooks/onlymonster`, events `fans.ppv.purchased`, `fans.subscription.new_subscriber`, `fans.tip.received`, `accounts.transaction.created`. Copy the secret into `OM_WEBHOOK_SECRET`.
 
 ### Pin Hermes
 After the first good deploy, set the hermes build variable `HERMES_IMAGE` to the exact tag or digest that worked, so updates only happen when you choose.
 
 ## 2. Day to day
+
+**Scheduled reports:** each agent's schedule is in `agents.json` (`schedules`: cron in `HQ_TIMEZONE`, the prompt, posted to the agent's home group). On every hermes boot they are installed into that agent's Hermes cron as jobs named `hq:<id>`; jobs Nyla or an agent create themselves are left alone. Change a time or prompt → push → redeploy hermes.
+
+**OnlyMonster data:** hq-core syncs transactions every 30 minutes (90 days back on the first run), subscriptions every 6 hours, and rebuilds fan lists at 03:00 UTC. A webhook for an account triggers that account's sync within a minute. Ask Max for `hq_sync_status`, or:
+```sql
+SELECT key, last_ok_at, rows_last, last_error FROM sync_state ORDER BY key;
+```
+
+**Agency commission and fan-list thresholds:**
+```sql
+UPDATE settings SET value = '30' WHERE key = 'agency_commission_pct';              -- 30%
+INSERT INTO settings (key, value) VALUES ('commission_pct:<platform_account_id>', '25')
+  ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value;                          -- per account
+INSERT INTO settings (key, value) VALUES ('vip_threshold_cents', '50000'), ('high_spender_threshold_cents', '10000')
+  ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value;
+```
+
+**Video jobs:** Leo queues them; leo-render runs one at a time. Stuck or failed:
+```sql
+SELECT id, status, progress, attempts, error, updated_at FROM video_jobs ORDER BY id DESC LIMIT 10;
+UPDATE video_jobs SET status = 'queued', attempts = 0, error = NULL WHERE id = <id>;   -- retry
+```
+Finished links are signed for 7 days; the files stay in the bucket under `leo/<date>/job-<id>/`.
+
+**Connected accounts (Composio):** in Composio, create one MCP server per agent with only the apps that agent needs (Luna: X + Instagram; Ella: Zoho Mail + Calendar; Bella: Zoho Mail), connect Nyla's accounts, and put each URL in `COMPOSIO_MCP_URL_<AGENT>` on hermes.
+
+**myreels for Ruby and Leo:** set `MYREELS_MCP_URL`, redeploy hermes, then once in the Railway shell: `hermes -p ruby mcp login myreels` and `hermes -p leo mcp login myreels`.
 
 **Add a chatter:** add them to the Chatter Room; add their Telegram id to `CHATTER_TG_IDS` on hermes (for Cara Academy DMs) and redeploy hermes. Ask Mia to create their staff record.
 
@@ -65,7 +93,7 @@ SELECT agent, ROUND(SUM(cost_cents)/100.0, 2) AS usd FROM llm_usage
 WHERE created_at >= date_trunc('day', now()) GROUP BY agent ORDER BY usd DESC;
 ```
 
-**Change an agent:** edit `agents.json` (tools, groups, model, cap) or `hermes/souls/<id>.md`, push. Railway redeploys; memory and sessions are kept.
+**Change an agent:** edit `agents.json` (tools, groups, model, cap, schedules) or `hermes/souls/<id>.md`, push. Railway redeploys; memory and sessions are kept.
 
 **Rotate secrets:** changing `HQ_SHARED_SECRET` on both services rotates every agent token at once (redeploy both).
 

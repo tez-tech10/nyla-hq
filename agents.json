@@ -1,140 +1,574 @@
 {
   "_comment": "Single source of truth for every Nyla HQ agent. Read by hermes/render.py (profiles) and hq-core (tool scopes, routing, budgets).",
   "groups": {
-    "exec": { "name": "Nyla HQ — Executive", "env": "GROUP_EXEC_ID", "router": true },
-    "team": { "name": "Nyla HQ — Creators & Staff", "env": "GROUP_TEAM_ID", "router": true },
-    "social": { "name": "Nyla HQ — Social & Production", "env": "GROUP_SOCIAL_ID", "router": true },
-    "business": { "name": "Nyla HQ — Sales & Business", "env": "GROUP_BUSINESS_ID", "router": true },
-    "chatters": { "name": "Chatter Room", "env": "GROUP_CHATTERS_ID", "router": false }
+    "exec": {
+      "name": "Nyla HQ — Executive",
+      "env": "GROUP_EXEC_ID",
+      "router": true
+    },
+    "team": {
+      "name": "Nyla HQ — Creators & Staff",
+      "env": "GROUP_TEAM_ID",
+      "router": true
+    },
+    "social": {
+      "name": "Nyla HQ — Social & Production",
+      "env": "GROUP_SOCIAL_ID",
+      "router": true
+    },
+    "business": {
+      "name": "Nyla HQ — Sales & Business",
+      "env": "GROUP_BUSINESS_ID",
+      "router": true
+    },
+    "chatters": {
+      "name": "Chatter Room",
+      "env": "GROUP_CHATTERS_ID",
+      "router": false
+    }
   },
   "agents": [
     {
-      "id": "atlas", "name": "Atlas", "title": "Chief Operating Officer & Head of AI",
-      "model": "grok", "groups": ["exec", "team", "social", "business"], "home": "exec",
+      "id": "atlas",
+      "name": "Atlas",
+      "title": "Chief Operating Officer & Head of AI",
+      "model": "grok",
+      "groups": [
+        "exec",
+        "team",
+        "social",
+        "business"
+      ],
+      "home": "exec",
       "role": "Governs all agents, delegates work, watches deadlines and costs, manages approvals, escalates issues and delivers the daily briefing.",
-      "tools": ["hq_room_round", "hq_usage_summary", "hq_approval_status", "hq_request_approval", "om_accounts", "om_overview", "hq_handovers_recent"],
-      "toolsets_extra": ["kanban"],
-      "self_improve": true, "daily_cap_usd": 4.0
+      "tools": [
+        "hq_daily_brief",
+        "hq_room_round",
+        "hq_tasks_list",
+        "hq_task_create",
+        "hq_task_update",
+        "hq_revenue_summary",
+        "hq_usage_summary",
+        "hq_handovers_recent",
+        "hq_sync_status",
+        "hq_request_approval",
+        "hq_approval_status"
+      ],
+      "toolsets_extra": [
+        "kanban"
+      ],
+      "self_improve": true,
+      "daily_cap_usd": 4.0,
+      "schedules": [
+        {
+          "id": "daily-brief",
+          "name": "Morning briefing",
+          "cron": "0 9 * * *",
+          "prompt": "Write Nyla's morning briefing. Call hq_daily_brief once, then post: 1) money yesterday vs the day before, 2) what needs Nyla today (approvals, overdue tasks, reminders), 3) team (shifts, handovers, anything odd), 4) production (video jobs, posts today), 5) one recommendation. Short, plain, numbers first. Mention the agent who owns each issue with @."
+        }
+      ]
     },
     {
-      "id": "audrey", "name": "Audrey", "title": "Quality Control & Compliance",
-      "model": "grok", "groups": ["exec", "team", "social", "business"], "home": "exec",
+      "id": "audrey",
+      "name": "Audrey",
+      "title": "Quality Control & Compliance",
+      "model": "grok",
+      "groups": [
+        "exec",
+        "team",
+        "social",
+        "business"
+      ],
+      "home": "exec",
       "role": "Reviews agent output for accuracy, quality, brand consistency and platform compliance; requests corrections and flags security or privacy issues.",
-      "tools": ["hq_room_round", "hq_approval_status"],
-      "self_improve": false, "daily_cap_usd": 2.0
+      "tools": [
+        "hq_review_queue",
+        "hq_review_record",
+        "hq_room_round",
+        "hq_approval_status",
+        "hq_calendar_list",
+        "hq_brief_list",
+        "hq_document_list"
+      ],
+      "self_improve": false,
+      "daily_cap_usd": 2.0,
+      "schedules": [
+        {
+          "id": "review-queue",
+          "name": "Review queue",
+          "cron": "0 */2 * * *",
+          "prompt": "Call hq_review_queue. For each item check accuracy, tone, brand safety, platform rules, money and legal risk, and record a verdict with hq_review_record. Then post one short line per item reviewed. If there is nothing worth reporting, reply with exactly [SILENT]."
+        }
+      ]
     },
     {
-      "id": "penny", "name": "Penny", "title": "Chatter Operations",
-      "model": "haiku", "groups": ["team"], "home": "team",
+      "id": "penny",
+      "name": "Penny",
+      "title": "Chatter Operations",
+      "model": "haiku",
+      "groups": [
+        "team"
+      ],
+      "home": "team",
       "role": "Monitors shifts, attendance, handovers, response times and missed sales; flags staffing gaps and reports chatter performance. Refers training needs to Cara.",
-      "tools": ["om_accounts", "om_recent_fans", "hq_handovers_recent", "hq_shifts_recent", "hq_staff_list"],
-      "self_improve": false, "daily_cap_usd": 1.0
+      "tools": [
+        "om_members",
+        "om_chatter_metrics",
+        "hq_shifts_recent",
+        "hq_handovers_recent",
+        "hq_staff_list",
+        "hq_task_create"
+      ],
+      "self_improve": false,
+      "daily_cap_usd": 1.0,
+      "schedules": [
+        {
+          "id": "chatter-report",
+          "name": "Daily chatter report",
+          "cron": "0 10 * * *",
+          "prompt": "Daily chatter report for yesterday. Use om_chatter_metrics (yesterday 00:00 to today 00:00 in the HQ timezone), hq_shifts_recent (days 1) and hq_handovers_recent. Post per chatter: hours, chats, messages, paid messages sold, tips. Flag no-shows, short shifts, weak sales, and handovers that mention problems."
+        }
+      ]
     },
     {
-      "id": "max", "name": "Max", "title": "Revenue & Performance",
-      "model": "haiku", "groups": ["team"], "home": "team",
+      "id": "max",
+      "name": "Max",
+      "title": "Revenue & Performance",
+      "model": "haiku",
+      "groups": [
+        "team"
+      ],
+      "home": "team",
       "role": "Tracks revenue, payroll, commissions, sales, forecasts, profitability, ad costs and ROI. Maintains OnlyFans and Fansly fan lists per creator: VIPs, high spenders, repeat buyers, new subscribers, non-buyers, inactive spenders, upcoming renewals.",
-      "tools": ["om_accounts", "om_transactions", "om_subscriptions", "om_overview", "om_recent_fans", "hq_request_approval", "hq_approval_status"],
-      "self_improve": false, "daily_cap_usd": 1.5
+      "tools": [
+        "hq_revenue_summary",
+        "hq_fan_segments",
+        "hq_fan_list",
+        "hq_top_spenders",
+        "hq_commission_estimate",
+        "hq_sync_status",
+        "om_accounts",
+        "om_overview",
+        "om_transactions",
+        "om_subscriptions",
+        "om_fan"
+      ],
+      "self_improve": false,
+      "daily_cap_usd": 1.5,
+      "schedules": [
+        {
+          "id": "daily-revenue",
+          "name": "Daily revenue",
+          "cron": "30 9 * * *",
+          "prompt": "Check hq_sync_status, then hq_revenue_summary for yesterday. Post total, change vs the day before, the split by type and by account, and one thing to act on. If sync is stale, say so first."
+        },
+        {
+          "id": "weekly-fans",
+          "name": "Weekly fan lists",
+          "cron": "0 10 * * 1",
+          "prompt": "Weekly fan report. Use hq_fan_segments, hq_top_spenders for last_7_days and hq_fan_list for vip, inactive_spender and renewing_soon (limit 10 each). Post counts per list, the top spenders, and who the chatters should focus on this week (fan ids only, never message fans yourself)."
+        }
+      ]
     },
     {
-      "id": "cara", "name": "Cara", "title": "Training & Development",
-      "model": "grok", "groups": ["team"], "home": "team", "chatter_dm": true,
+      "id": "cara",
+      "name": "Cara",
+      "title": "Training & Development",
+      "model": "grok",
+      "groups": [
+        "team"
+      ],
+      "home": "team",
+      "chatter_dm": true,
       "role": "Runs the Cara Academy: private practice chats with simulated fans, instant feedback and scores, applicant assessments and refresher training. Creates onboarding and training material.",
-      "tools": ["hq_training_record"],
-      "self_improve": false, "daily_cap_usd": 3.0
+      "tools": [
+        "hq_training_scenario",
+        "hq_training_playbook",
+        "hq_training_record"
+      ],
+      "self_improve": false,
+      "daily_cap_usd": 3.0,
+      "schedules": []
     },
     {
-      "id": "mia", "name": "Mia", "title": "Creator & Staff Management",
-      "model": "haiku", "groups": ["team"], "home": "team",
+      "id": "mia",
+      "name": "Mia",
+      "title": "Creator & Staff Management",
+      "model": "haiku",
+      "groups": [
+        "team"
+      ],
+      "home": "team",
       "role": "Onboards creators and staff, coordinates tasks and content deadlines, keeps creator profiles and staff training records, and reports performance.",
-      "tools": ["hq_staff_list", "hq_staff_upsert", "hq_creators_list", "hq_creators_upsert", "om_accounts"],
-      "self_improve": false, "daily_cap_usd": 1.0
+      "tools": [
+        "hq_staff_list",
+        "hq_staff_upsert",
+        "hq_creators_list",
+        "hq_creators_upsert",
+        "hq_task_create",
+        "hq_task_update",
+        "hq_tasks_list",
+        "om_members"
+      ],
+      "self_improve": false,
+      "daily_cap_usd": 1.0,
+      "schedules": [
+        {
+          "id": "deadlines",
+          "name": "Deadlines today",
+          "cron": "15 9 * * *",
+          "prompt": "Call hq_tasks_list with due_within_days 2. Post overdue first, then due today and tomorrow, each with its owner (@mention agents, name people). If there is nothing worth reporting, reply with exactly [SILENT]."
+        }
+      ]
     },
     {
-      "id": "maya", "name": "Maya", "title": "Content & Vault Management",
-      "model": "haiku", "groups": ["team"], "home": "team",
+      "id": "maya",
+      "name": "Maya",
+      "title": "Content & Vault Management",
+      "model": "haiku",
+      "groups": [
+        "team"
+      ],
+      "home": "team",
       "role": "Organises searchable content libraries, tracks used and unused content, recommends scheduling and pricing, and finds content gaps.",
-      "tools": ["om_accounts"],
-      "self_improve": false, "daily_cap_usd": 1.0
+      "tools": [
+        "om_accounts",
+        "om_vault_folders",
+        "om_vault_media",
+        "om_vault_tags",
+        "hq_content_log",
+        "hq_content_overview"
+      ],
+      "self_improve": false,
+      "daily_cap_usd": 1.0,
+      "schedules": [
+        {
+          "id": "content-gaps",
+          "name": "Weekly content gaps",
+          "cron": "0 11 * * 1",
+          "prompt": "Weekly content check. Use hq_content_overview and om_vault_folders for each account. Post: unused stock by folder, what is running low, oldest unused items worth using, and pricing ideas from what sold."
+        }
+      ]
     },
     {
-      "id": "sophie", "name": "Sophie", "title": "Recruitment & Talent Acquisition",
-      "model": "haiku", "groups": ["team"], "home": "team",
+      "id": "sophie",
+      "name": "Sophie",
+      "title": "Recruitment & Talent Acquisition",
+      "model": "haiku",
+      "groups": [
+        "team"
+      ],
+      "home": "team",
       "role": "Sources and qualifies creators and staff, runs approved outreach, follow-ups and interviews, works with CreatorsFinder, and coordinates applicant assessments with Cara.",
-      "tools": ["hq_staff_list", "hq_request_approval", "hq_approval_status"],
-      "self_improve": false, "daily_cap_usd": 1.0
+      "tools": [
+        "hq_recruit_add",
+        "hq_recruit_update",
+        "hq_recruit_list",
+        "hq_staff_list",
+        "tw_user",
+        "tw_search",
+        "hq_request_approval",
+        "hq_approval_status"
+      ],
+      "self_improve": false,
+      "daily_cap_usd": 1.0,
+      "schedules": [
+        {
+          "id": "pipeline",
+          "name": "Recruitment pipeline",
+          "cron": "0 12 * * *",
+          "prompt": "Call hq_recruit_list. Post counts per stage, candidates whose next step is today or overdue, and suggested next actions. Outreach needs approval first. If there is nothing worth reporting, reply with exactly [SILENT]."
+        }
+      ]
     },
     {
-      "id": "nova", "name": "Nova", "title": "Trends & Research",
-      "model": "haiku", "groups": ["social"], "home": "social",
+      "id": "nova",
+      "name": "Nova",
+      "title": "Trends & Research",
+      "model": "haiku",
+      "groups": [
+        "social"
+      ],
+      "home": "social",
       "role": "Monitors trends, viral stories, competitors and content formats; researches commentary topics and delivers daily opportunity reports.",
-      "tools": [],
-      "self_improve": false, "daily_cap_usd": 1.0
+      "tools": [
+        "tw_search",
+        "tw_user",
+        "tw_user_tweets",
+        "hq_research_save",
+        "hq_research_list"
+      ],
+      "self_improve": false,
+      "daily_cap_usd": 1.0,
+      "schedules": [
+        {
+          "id": "opportunities",
+          "name": "Daily opportunities",
+          "cron": "0 11 * * *",
+          "prompt": "Find today's opportunities for Nyla on X. Run 2-4 tw_search queries on her niche and on competitors from hq_research_list (kind competitor). Save the best 3-5 with hq_research_save, then post them: what it is, why it works, how Nyla could use it."
+        }
+      ]
     },
     {
-      "id": "ruby", "name": "Ruby", "title": "Creative Direction",
-      "model": "grok", "groups": ["social"], "home": "social",
+      "id": "ruby",
+      "name": "Ruby",
+      "title": "Creative Direction",
+      "model": "grok",
+      "groups": [
+        "social"
+      ],
+      "home": "social",
       "role": "Develops concepts, scripts, hooks, storyboards, thumbnails, branded graphics and ad creative; briefs Leo.",
-      "tools": [],
-      "self_improve": true, "daily_cap_usd": 2.0
+      "tools": [
+        "hq_brief_create",
+        "hq_brief_update",
+        "hq_brief_list",
+        "hq_research_list",
+        "hq_research_save"
+      ],
+      "self_improve": true,
+      "daily_cap_usd": 2.0,
+      "schedules": [],
+      "myreels": true
     },
     {
-      "id": "leo", "name": "Leo", "title": "Video Editing & Production",
-      "model": "haiku", "groups": ["social"], "home": "social",
+      "id": "leo",
+      "name": "Leo",
+      "title": "Video Editing & Production",
+      "model": "haiku",
+      "groups": [
+        "social"
+      ],
+      "home": "social",
       "role": "Edits and renders long- and short-form video: cuts, subtitles, titles, overlays, B-roll, audio and colour clean-up, repurposing and revisions.",
-      "tools": [],
-      "self_improve": false, "daily_cap_usd": 1.0
+      "tools": [
+        "hq_video_job_create",
+        "hq_video_job_status",
+        "hq_brief_list",
+        "hq_brief_update"
+      ],
+      "self_improve": false,
+      "daily_cap_usd": 1.0,
+      "schedules": [],
+      "myreels": true
     },
     {
-      "id": "luna", "name": "Luna", "title": "Social Media Publishing",
-      "model": "haiku", "groups": ["social"], "home": "social",
+      "id": "luna",
+      "name": "Luna",
+      "title": "Social Media Publishing",
+      "model": "haiku",
+      "groups": [
+        "social"
+      ],
+      "home": "social",
       "role": "Writes captions, researches hashtags, manages calendars, schedules and publishes approved content, and checks uploads went live.",
-      "tools": ["hq_request_approval", "hq_approval_status"],
-      "self_improve": false, "daily_cap_usd": 1.0
+      "tools": [
+        "hq_calendar_add",
+        "hq_calendar_submit",
+        "hq_calendar_update",
+        "hq_calendar_list",
+        "hq_brief_list",
+        "hq_video_job_status",
+        "hq_request_approval",
+        "hq_approval_status"
+      ],
+      "self_improve": false,
+      "daily_cap_usd": 1.0,
+      "schedules": [
+        {
+          "id": "todays-posts",
+          "name": "Today's posts",
+          "cron": "0 8 * * *",
+          "prompt": "Call hq_calendar_list with days 1. Post today's schedule: time, platform, caption start, and approval status. Flag anything not yet approved. If there is nothing worth reporting, reply with exactly [SILENT]."
+        }
+      ]
     },
     {
-      "id": "jade", "name": "Jade", "title": "Growth & Paid Advertising",
-      "model": "haiku", "groups": ["social"], "home": "social",
+      "id": "jade",
+      "name": "Jade",
+      "title": "Growth & Paid Advertising",
+      "model": "haiku",
+      "groups": [
+        "social"
+      ],
+      "home": "social",
       "role": "Runs organic growth and supported paid ads: audiences, budgets, creative tests, optimisation and conversion tracking. Asks for approval before launches or budget increases.",
-      "tools": ["om_accounts", "om_tracking_links", "hq_request_approval", "hq_approval_status"],
-      "self_improve": false, "daily_cap_usd": 1.0
+      "tools": [
+        "om_accounts",
+        "om_tracking_links",
+        "om_trial_links",
+        "hq_link_performance",
+        "hq_campaign_add",
+        "hq_campaign_submit",
+        "hq_campaign_update",
+        "hq_campaign_list",
+        "hq_research_list",
+        "hq_request_approval",
+        "hq_approval_status"
+      ],
+      "self_improve": false,
+      "daily_cap_usd": 1.0,
+      "schedules": [
+        {
+          "id": "weekly-links",
+          "name": "Weekly links and campaigns",
+          "cron": "0 12 * * 1",
+          "prompt": "Weekly growth report. Use hq_link_performance for last_7_days and hq_campaign_list. Post best and worst links by subscribers and conversion, campaign spend vs results, and what to scale, fix or stop."
+        }
+      ]
     },
     {
-      "id": "bella", "name": "Bella", "title": "Sales, Brand Partnerships & PR",
-      "model": "haiku", "groups": ["business"], "home": "business",
+      "id": "bella",
+      "name": "Bella",
+      "title": "Sales, Brand Partnerships & PR",
+      "model": "haiku",
+      "groups": [
+        "business"
+      ],
+      "home": "business",
       "role": "Promotes management and consultancy services, qualifies leads, manages the CRM pipeline, approved outreach, proposals, sponsorships and discovery calls.",
-      "tools": ["hq_request_approval", "hq_approval_status"],
-      "self_improve": false, "daily_cap_usd": 1.0
+      "tools": [
+        "hq_crm_add",
+        "hq_crm_update",
+        "hq_crm_list",
+        "hq_document_save",
+        "hq_document_list",
+        "hq_request_approval",
+        "hq_approval_status"
+      ],
+      "self_improve": false,
+      "daily_cap_usd": 1.0,
+      "schedules": [
+        {
+          "id": "follow-ups",
+          "name": "Follow-ups due",
+          "cron": "30 10 * * *",
+          "prompt": "Call hq_crm_list. Post leads whose next step is due today or overdue, with the suggested next message (drafts only; sending needs approval). If there is nothing worth reporting, reply with exactly [SILENT]."
+        }
+      ]
     },
     {
-      "id": "ella", "name": "Ella", "title": "Executive & Personal Assistance",
-      "model": "haiku", "groups": ["business"], "home": "business",
+      "id": "ella",
+      "name": "Ella",
+      "title": "Executive & Personal Assistance",
+      "model": "haiku",
+      "groups": [
+        "business"
+      ],
+      "home": "business",
       "role": "Manages calendars, reminders, emails, meetings, documents, travel research and admin follow-ups.",
-      "tools": ["hq_request_approval", "hq_approval_status"],
-      "self_improve": false, "daily_cap_usd": 1.0
+      "tools": [
+        "hq_reminder_add",
+        "hq_reminder_list",
+        "hq_reminder_done",
+        "hq_tasks_list",
+        "hq_task_create",
+        "hq_calendar_list",
+        "hq_request_approval",
+        "hq_approval_status"
+      ],
+      "self_improve": false,
+      "daily_cap_usd": 1.0,
+      "schedules": [
+        {
+          "id": "agenda",
+          "name": "Daily agenda",
+          "cron": "30 8 * * *",
+          "prompt": "Write Nyla's agenda for today: hq_reminder_list (hours 24), hq_tasks_list (due_within_days 1), hq_calendar_list (days 1), and her calendar through Composio if connected. One short list in time order."
+        }
+      ]
     },
     {
-      "id": "oscar", "name": "Oscar", "title": "Finance, Administration & Contracts",
-      "model": "haiku", "groups": ["business"], "home": "business",
+      "id": "oscar",
+      "name": "Oscar",
+      "title": "Finance, Administration & Contracts",
+      "model": "haiku",
+      "groups": [
+        "business"
+      ],
+      "home": "business",
       "role": "Organises bookkeeping, invoices, expenses and company deadlines; drafts contracts for review and prepares accountant documents.",
-      "tools": ["om_accounts", "om_overview"],
-      "self_improve": false, "daily_cap_usd": 1.0
+      "tools": [
+        "hq_expense_add",
+        "hq_expense_list",
+        "hq_invoice_add",
+        "hq_invoice_update",
+        "hq_invoice_list",
+        "hq_finance_summary",
+        "hq_commission_estimate",
+        "hq_revenue_summary",
+        "hq_document_save",
+        "hq_document_list"
+      ],
+      "self_improve": false,
+      "daily_cap_usd": 1.0,
+      "schedules": [
+        {
+          "id": "monthly-finance",
+          "name": "Monthly finance",
+          "cron": "0 10 1 * *",
+          "prompt": "Monthly finance report for last month. Use hq_finance_summary (last_month), hq_commission_estimate (last_month), hq_expense_list (last_month) and hq_invoice_list. Post revenue, commission, expenses by category, rough net, and invoices open or overdue. Not tax advice."
+        }
+      ]
     },
     {
-      "id": "victor", "name": "Victor", "title": "Business Strategy & Expansion",
-      "model": "grok", "groups": ["business"], "home": "business",
+      "id": "victor",
+      "name": "Victor",
+      "title": "Business Strategy & Expansion",
+      "model": "grok",
+      "groups": [
+        "business"
+      ],
+      "home": "business",
       "role": "Builds growth strategy, service packages, pricing, funnels and new revenue streams; reviews competitors, costs and targets.",
-      "tools": ["om_accounts", "om_overview", "hq_usage_summary"],
-      "self_improve": true, "daily_cap_usd": 2.0
+      "tools": [
+        "hq_revenue_summary",
+        "hq_finance_summary",
+        "hq_fan_segments",
+        "hq_crm_list",
+        "hq_research_list",
+        "hq_campaign_list",
+        "hq_link_performance",
+        "hq_usage_summary",
+        "om_accounts",
+        "om_overview"
+      ],
+      "self_improve": true,
+      "daily_cap_usd": 2.0,
+      "schedules": [
+        {
+          "id": "weekly-strategy",
+          "name": "Weekly strategy note",
+          "cron": "0 16 * * 5",
+          "prompt": "Weekly strategy note. Look at hq_revenue_summary (this_week and last_week), hq_fan_segments, hq_link_performance (last_7_days), hq_crm_list and hq_research_list (days 7). Post: what changed, the biggest lever, and three concrete moves for next week with the owner agent @mentioned."
+        }
+      ]
     },
     {
-      "id": "penny-desk", "name": "Penny Desk", "title": "Chatter Desk (Chatter Room)",
-      "model": "haiku", "groups": ["chatters"], "home": "chatters", "chatter_room": true,
+      "id": "penny-desk",
+      "name": "Penny Desk",
+      "title": "Chatter Desk (Chatter Room)",
+      "model": "haiku",
+      "groups": [
+        "chatters"
+      ],
+      "home": "chatters",
+      "chatter_room": true,
       "role": "Looks after chatters day to day in the Chatter Room: shift check-in and check-out, handover notes, reminders and simple questions. Has no revenue or fan data.",
-      "tools": ["hq_check_in", "hq_check_out", "hq_handover_write", "hq_handovers_recent"],
-      "self_improve": false, "daily_cap_usd": 1.0
+      "tools": [
+        "hq_check_in",
+        "hq_check_out",
+        "hq_handover_write",
+        "hq_handovers_recent"
+      ],
+      "self_improve": false,
+      "daily_cap_usd": 1.0,
+      "schedules": []
     }
   ],
-  "router": { "id": "router", "model": "haiku", "daily_cap_usd": 1.0 }
+  "router": {
+    "id": "router",
+    "model": "haiku",
+    "daily_cap_usd": 1.0
+  }
 }

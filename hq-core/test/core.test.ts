@@ -12,7 +12,7 @@ process.env.AGENTS_FILE ??= resolve(import.meta.dirname, "../../agents.json");
 const { UsageSniffer, costCents } = await import("../src/usage.js");
 const { signatureValid, expectedSignature } = await import("../src/webhooks.js");
 const { deriveToken, verifyToken, agents } = await import("../src/agents.js");
-const { TOOLS } = await import("../src/tools.js");
+const { TOOLS } = await import("../src/tools/index.js");
 const { candidatesFor } = await import("../src/router.js");
 
 test("Anthropic streaming usage is captured (input + cumulative output + cache)", () => {
@@ -71,9 +71,40 @@ test("every tool named in agents.json exists, and chatter-facing bots have no da
   const desk = agents.find((a) => a.id === "penny-desk")!;
   assert.ok(desk.tools.every((t) => t.startsWith("hq_check") || t.startsWith("hq_handover")));
   const cara = agents.find((a) => a.id === "cara")!;
-  assert.deepEqual(cara.tools, ["hq_training_record"]);
+  // Cara talks to chatters in DMs: practice material and write-only results, no business data.
+  assert.deepEqual([...cara.tools].sort(), ["hq_training_playbook", "hq_training_record", "hq_training_scenario"]);
   const luna = agents.find((a) => a.id === "luna")!;
   assert.ok(!luna.tools.some((t) => t.startsWith("om_")));
+  // Nobody but Audrey records reviews; only agents that act outside HQ can request approvals.
+  for (const a of agents) {
+    if (a.id !== "audrey") assert.ok(!a.tools.includes("hq_review_record"), a.id);
+  }
+  assert.ok(!agents.find((a) => a.id === "penny-desk")!.tools.includes("hq_request_approval"));
+});
+
+test("every tool has a description and every schedule is well formed", () => {
+  for (const [name, t] of Object.entries(TOOLS)) assert.ok(t.description.length > 20, name);
+  for (const a of agents as any[]) {
+    for (const s of a.schedules ?? []) {
+      assert.match(s.id, /^[a-z0-9-]+$/, `${a.id} schedule id`);
+      assert.equal(s.cron.trim().split(/\s+/).length, 5, `${a.id}:${s.id} cron`);
+      assert.ok(s.prompt.length > 40, `${a.id}:${s.id} prompt`);
+      for (const tool of s.prompt.match(/\b(?:hq|om|tw)_[a-z_]+/g) ?? []) {
+        assert.ok(a.tools.includes(tool), `${a.id}:${s.id} prompt uses ${tool} which ${a.id} does not have`);
+      }
+    }
+  }
+});
+
+test("every tool a SOUL file mentions is granted to that agent", async () => {
+  const { readFileSync, existsSync } = await import("node:fs");
+  for (const a of agents) {
+    const file = resolve(import.meta.dirname, `../../hermes/souls/${a.id}.md`);
+    assert.ok(existsSync(file), `soul for ${a.id}`);
+    for (const m of readFileSync(file, "utf8").matchAll(/`((?:hq|om|tw)_[a-z_]+)`/g)) {
+      assert.ok(a.tools.includes(m[1]!), `${a.id} soul mentions ${m[1]} but agents.json does not grant it`);
+    }
+  }
 });
 
 test("router candidates per group", () => {

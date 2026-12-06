@@ -10,6 +10,7 @@ USER root
 COPY agents.json /opt/nyla/agents.json
 COPY hermes/render.py /opt/nyla/hermes/render.py
 COPY hermes/start.sh /opt/nyla/hermes/start.sh
+COPY hermes/sync_cron.py /opt/nyla/hermes/sync_cron.py
 COPY hermes/souls /opt/nyla/hermes/souls
 RUN chmod 0755 /opt/nyla/hermes/start.sh && chmod -R a+rX /opt/nyla
 

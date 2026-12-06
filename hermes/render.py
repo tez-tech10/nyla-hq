@@ -76,6 +76,8 @@ def main() -> None:
     core = env("HQ_CORE_URL", "http://hq-core.railway.internal:8080").rstrip("/")
     haiku = env("HAIKU_MODEL", "claude-haiku-5-5")
     grok = env("GROK_MODEL", "grok-4.3")
+    tz = env("HQ_TIMEZONE", "Asia/Riyadh")
+    myreels_url = env("MYREELS_MCP_URL")
     nyla = env("NYLA_TG_ID", required=True)
     admin = env("ADMIN_TG_ID", required=True)
     hq_bot_id = env("HQ_BOT_ID")
@@ -119,6 +121,16 @@ def main() -> None:
                 "url": f"{core}/mcp",
                 "headers": {"Authorization": f"Bearer {mcp_token}", "X-Agent": aid},
             }
+        # Nyla's connected accounts (X, Instagram, Zoho Mail/Calendar…) through Composio.
+        # One MCP URL per agent so each only reaches the apps chosen for it in Composio.
+        composio_url = env(f"COMPOSIO_MCP_URL_{env_key(aid)}")
+        if composio_url:
+            toolsets.append("composio")
+            mcp_servers["composio"] = {"url": composio_url}
+        # myreels (AI teaser/trend videos). OAuth: run `hermes -p <id> mcp login myreels` once.
+        if agent.get("myreels") and myreels_url:
+            toolsets.append("myreels")
+            mcp_servers["myreels"] = {"url": myreels_url, "auth": "oauth"}
 
         telegram: dict = {
             "require_mention": True,
@@ -140,6 +152,7 @@ def main() -> None:
             telegram.pop("allowed_chats")
 
         config = {
+            "timezone": tz,
             "model": {"default": model_id, "provider": provider},
             "platform_toolsets": {"telegram": toolsets},
             "agent": {"disabled_toolsets": DISABLED_TOOLSETS},
@@ -179,6 +192,11 @@ def main() -> None:
         write(
             profile_dir / "profile.yaml",
             json.dumps({"title": f"{agent['name']} — {agent['title']}", "description": agent["role"]}, indent=2),
+            0o644,
+        )
+        write(
+            profile_dir / "nyla_schedules.json",
+            json.dumps({"timezone": tz, "home_chat": home_chat, "schedules": agent.get("schedules", [])}, indent=2),
             0o644,
         )
         rendered.append(aid)

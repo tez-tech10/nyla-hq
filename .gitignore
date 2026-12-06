@@ -11,3 +11,6 @@ nyla_hq_setup_state.json
 nyla_hq_setup.session*
 hermes.env
 hq-core.env
+__pycache__/
+*.pyc
+dist/
