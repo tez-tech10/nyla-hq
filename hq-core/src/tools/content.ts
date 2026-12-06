@@ -2,6 +2,7 @@ import { z } from "zod";
 import { query } from "../db.js";
 import { twitter } from "../twitter.js";
 import { createApproval } from "../approvals.js";
+import { kickWorker } from "../reports.js";
 import { optionalDate, updateSet, type ToolSet } from "./common.js";
 
 /** What Leo can ask leo-render to do. All optional except where noted. */
@@ -214,6 +215,7 @@ export const contentTools: ToolSet = {
         [source_url, brief_id ?? null, JSON.stringify(parsed), ctx.agent],
       );
       if (brief_id) await query(`UPDATE briefs SET status = 'in_edit', updated_at = now() WHERE id = $1 AND status IN ('draft','approved')`, [brief_id]);
+      void kickWorker(); // wake leo-render now instead of waiting for the next check
       return { job_id: row.id, status: row.status, note: "Queued. Rendering long videos can take a while; check back with hq_video_job_status." };
     },
   },

@@ -1,7 +1,9 @@
 import { z } from "zod";
 import { query } from "../db.js";
-import { APPROVAL_ACTIONS, createApproval, getApproval, recordReview, reviewQueue } from "../approvals.js";
+import { APPROVAL_ACTIONS, createApproval, decide, execute, getApproval, recordReview, reviewQueue } from "../approvals.js";
 import { usageSummary } from "../usage.js";
+import { notify } from "../guard.js";
+import { getAgent, mentionFor } from "../agents.js";
 import { revenueSummary } from "./money.js";
 import { type ToolSet } from "./common.js";
 
@@ -11,13 +13,27 @@ export const execTools: ToolSet = {
   // ── Approvals (everyone who acts outside HQ) ────────────────────────
   hq_request_approval: {
     description:
-      "Ask Nyla/Tez to approve something before it happens. action 'manual' = a go-ahead for something you will do yourself (publish a post, send outreach, sign off a document). 'om.create_tracking_link' payload {platform, platform_account_id, name}. 'om.create_trial_link' payload {platform, platform_account_id, duration_days (1,3,7,14,30,90,180,360), expiration_days (0-30), claims_limit, name?}. Audrey reviews it first; Nyla presses Approve/Deny.",
+      "Ask before doing anything external, public, money-related or outside your standing permissions. Give the owner what they need to decide: rationale, evidence, cost, risk, alternatives, recommendation. " +
+      "level 2 = internal workflow change Atlas may approve; level 3 = owner (always for spending, staff, contracts, pricing, accounts, links). " +
+      "Actions: 'manual' (you do it yourself after approval); 'om.create_tracking_link' {platform, platform_account_id, name}; 'om.create_trial_link' {platform, platform_account_id, duration_days 1/3/7/14/30/90/180/360, expiration_days 0-30, claims_limit, name?}; " +
+      "'standing.grant' {agent, action, limits:{max_per_day?, max_budget_usd?, platforms?, categories?}, days} to ask for a standing permission; 'payroll.approve' {payroll_run_id}; 'staff.set_pay' {staff_id, pay_type, hourly_rate_cents?, commission_pct?, fixed_pay_cents?}. " +
+      "Approvals expire (default 72 h): no answer means no. A standing permission may pre-approve it instantly.",
     input: {
       action: z.enum(APPROVAL_ACTIONS),
-      summary: z.string().min(5).max(2000).describe("What will happen, in one or two plain sentences for Nyla"),
+      summary: z.string().min(5).max(2000).describe("Exactly what will happen, in one or two plain sentences"),
       payload: z.record(z.string(), z.unknown()).default({}),
+      level: z.union([z.literal(2), z.literal(3)]).default(3),
+      rationale: z.string().max(1000).optional(),
+      evidence: z.string().max(1000).optional(),
+      cost_usd: z.number().min(0).max(1_000_000).optional(),
+      risk: z.string().max(500).optional(),
+      alternatives: z.string().max(500).optional(),
+      recommendation: z.string().max(500).optional(),
+      expires_hours: z.number().int().min(1).max(336).default(72),
     },
-    run: async ({ action, summary, payload }, ctx) => {
+    run: async (a, ctx) => {
+      const { action, summary, payload } = a;
+      if (action === "test.echo") return { error: "test.echo is for system tests only" };
       if (action === "om.create_tracking_link" && (!payload.platform_account_id || !payload.name)) {
         return { error: "payload needs platform_account_id and name" };
       }
@@ -30,18 +46,66 @@ export const execTools: ToolSet = {
         if (!(e >= 0 && e <= 30)) return { error: "expiration_days must be 0-30" };
         if (!(c >= 1)) return { error: "claims_limit must be at least 1" };
       }
-      const row = await createApproval(ctx.agent, action, summary, payload);
-      return { approval_id: row.id, status: row.status, note: "Posted to Nyla in the Executive group after Audrey's review." };
+      if (action === "standing.grant") {
+        if (!payload.agent || !payload.action) return { error: "payload needs agent and action" };
+        if (!APPROVAL_ACTIONS.includes(payload.action as any) || payload.action === "standing.grant") return { error: "invalid action to pre-approve" };
+      }
+      if (action === "staff.set_pay" && (!payload.staff_id || !payload.pay_type)) return { error: "payload needs staff_id and pay_type" };
+      if (action === "payroll.approve" && !payload.payroll_run_id) return { error: "payload needs payroll_run_id" };
+      const row = await createApproval(ctx.agent, action, summary, payload, {
+        level: a.level,
+        expiresHours: a.expires_hours,
+        details: {
+          rationale: a.rationale,
+          evidence: a.evidence,
+          cost_usd: a.cost_usd,
+          risk: a.risk,
+          alternatives: a.alternatives,
+          recommendation: a.recommendation,
+        },
+      });
+      return {
+        approval_id: row.id,
+        status: row.status,
+        level: row.level,
+        expires_at: row.expires_at,
+        note:
+          row.status === "approved"
+            ? `Pre-approved by standing permission #${row.standing_permission_id}.`
+            : row.level === 2
+              ? "Level 2: Atlas or the owner decides. Wait for the answer."
+              : "Level 3: posted to the owner after Audrey's review. Wait for the answer; no answer means no.",
+      };
     },
   },
   hq_approval_status: {
-    description: "Status of an approval: pending, approved, denied, executed or failed, with Audrey's review and the result.",
+    description: "Status of an approval: pending, approved, denied, changes_requested (with notes), expired, executed or failed.",
     input: { approval_id: z.union([z.string(), z.number()]) },
     run: async ({ approval_id }) => {
       const row = await getApproval(approval_id);
       if (!row) return { error: "not found" };
-      const { id, agent, action, summary, status, decided_by, decided_at, executed_at, result, review_status, review_notes } = row;
-      return { id, agent, action, summary, status, review_status, review_notes, decided_by, decided_at, executed_at, result };
+      const { id, agent, action, summary, status, level, expires_at, changes_notes, decided_by, decided_at, executed_at, result, review_status, review_notes } = row;
+      return { id, agent, action, summary, status, level, expires_at, changes_notes, review_status, review_notes, decided_by, decided_at, executed_at, result };
+    },
+  },
+  hq_approval_decide: {
+    description:
+      "Atlas only: approve or deny a pending LEVEL-2 approval (bounded internal workflow change, delegation or recovery). Level 3 is the owner's; you cannot decide it or expand your own authority.",
+    input: { approval_id: z.union([z.string(), z.number()]), approve: z.boolean(), reason: z.string().min(3).max(500) },
+    run: async ({ approval_id, approve, reason }, ctx) => {
+      if (ctx.agent !== "atlas") return { error: "Only Atlas can decide level-2 approvals." };
+      const current = await getApproval(approval_id);
+      if (!current) return { error: "not found" };
+      if (current.level !== 2) return { error: "This is level 3: only the owner can decide it." };
+      if (current.agent === "atlas" && /authority|permission|budget/i.test(current.summary)) return { error: "Atlas cannot approve changes to its own authority." };
+      const row = await decide(String(approval_id), approve, `Atlas: ${reason}`, { maxLevel: 2 });
+      if (!row) return { error: `Already ${current.status} or expired.` };
+      const final = approve ? await execute(row) : row;
+      const requester = getAgent(final.agent);
+      if (requester) {
+        await notify(requester.home, `${mentionFor(requester.id)} Atlas ${approve ? "approved" : "denied"} #${final.id} (${final.summary.slice(0, 100)}): ${reason}`);
+      }
+      return { id: final.id, status: final.status };
     },
   },
 
@@ -86,6 +150,7 @@ export const execTools: ToolSet = {
     },
   },
   hq_usage_summary: {
+    allWorkspaces: true,
     description: "AI spend per agent and provider over the last N days (default 1), in USD.",
     input: { days: z.number().int().min(1).max(90).default(1) },
     run: ({ days }) => usageSummary(days),
@@ -93,6 +158,7 @@ export const execTools: ToolSet = {
 
   // ── Atlas ───────────────────────────────────────────────────────────
   hq_daily_brief: {
+    allWorkspaces: true,
     description:
       "Everything Atlas needs for the morning brief in one call: yesterday's revenue vs the day before, pending approvals, overdue and due-today tasks, reminders due, shifts and handovers in the last 24h, video jobs, posts scheduled today, CRM next steps, open invoices due this week, AI spend, sync health.",
     input: {},

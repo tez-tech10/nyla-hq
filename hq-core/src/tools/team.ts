@@ -1,5 +1,7 @@
 import { z } from "zod";
 import { query } from "../db.js";
+import { notify } from "../guard.js";
+import { mentionFor } from "../agents.js";
 import { SCENARIOS, scenarioByKey } from "../data/scenarios.js";
 import { PLAYBOOK_V1 } from "../data/playbook.js";
 import { optionalDate, updateSet, type ToolSet } from "./common.js";
@@ -29,6 +31,7 @@ export const teamTools: ToolSet = {
       role: z.enum(["chatter", "manager", "other"]).default("chatter"),
       telegram_user_id: z.string().optional(),
       om_member_id: z.string().optional().describe("OnlyMonster team member id, from om_members"),
+      workspaces: z.array(z.string()).max(30).optional().describe("Creators this person works on; leave out for all"),
       status: z.enum(["active", "paused", "left"]).default("active"),
       joined_at: z.string().optional().describe("YYYY-MM-DD"),
       notes: z.string().max(1000).optional(),
@@ -37,19 +40,20 @@ export const teamTools: ToolSet = {
       if (a.id) {
         const [row] = await query(
           `UPDATE staff SET name=$2, role=$3, telegram_user_id=COALESCE($4, telegram_user_id), status=$5,
-                  joined_at=COALESCE($6::date, joined_at), notes=COALESCE($7, notes), om_member_id=COALESCE($8, om_member_id), updated_at=now()
+                  joined_at=COALESCE($6::date, joined_at), notes=COALESCE($7, notes), om_member_id=COALESCE($8, om_member_id),
+                  workspaces=COALESCE($9, workspaces), updated_at=now()
             WHERE id=$1 RETURNING *`,
-          [a.id, a.name, a.role, a.telegram_user_id ?? null, a.status, a.joined_at ?? null, a.notes ?? null, a.om_member_id ?? null],
+          [a.id, a.name, a.role, a.telegram_user_id ?? null, a.status, a.joined_at ?? null, a.notes ?? null, a.om_member_id ?? null, a.workspaces ?? null],
         );
         return row ?? { error: "not found" };
       }
       const [row] = await query(
-        `INSERT INTO staff (name, role, telegram_user_id, status, joined_at, notes, om_member_id) VALUES ($1,$2,$3,$4,$5::date,$6,$7)
+        `INSERT INTO staff (name, role, telegram_user_id, status, joined_at, notes, om_member_id, workspaces) VALUES ($1,$2,$3,$4,$5::date,$6,$7,$8)
          ON CONFLICT (telegram_user_id) DO UPDATE SET name=EXCLUDED.name, role=EXCLUDED.role, status=EXCLUDED.status,
            joined_at=COALESCE(EXCLUDED.joined_at, staff.joined_at), notes=COALESCE(EXCLUDED.notes, staff.notes),
            om_member_id=COALESCE(EXCLUDED.om_member_id, staff.om_member_id), updated_at=now()
          RETURNING *`,
-        [a.name, a.role, a.telegram_user_id ?? null, a.status, a.joined_at ?? null, a.notes ?? null, a.om_member_id ?? null],
+        [a.name, a.role, a.telegram_user_id ?? null, a.status, a.joined_at ?? null, a.notes ?? null, a.om_member_id ?? null, a.workspaces ?? null],
       );
       return row;
     },
@@ -119,6 +123,7 @@ export const teamTools: ToolSet = {
     },
   },
   hq_tasks_list: {
+    allWorkspaces: true,
     description: "Open tasks, overdue first, then by due date. due_within_days limits to tasks due soon.",
     input: { owner: z.string().optional(), due_within_days: z.number().int().min(0).max(90).optional(), include_done: z.boolean().default(false) },
     run: ({ owner, due_within_days, include_done }) =>
@@ -213,7 +218,7 @@ export const teamTools: ToolSet = {
       const [row] = await query(
         `INSERT INTO recruit_leads (kind, name, handle, platform, contact, source, followers, score, notes)
          VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)
-         ON CONFLICT (kind, handle) DO UPDATE SET name = EXCLUDED.name, platform = COALESCE(EXCLUDED.platform, recruit_leads.platform),
+         ON CONFLICT (workspace_id, kind, handle) DO UPDATE SET name = EXCLUDED.name, platform = COALESCE(EXCLUDED.platform, recruit_leads.platform),
            contact = COALESCE(EXCLUDED.contact, recruit_leads.contact), followers = COALESCE(EXCLUDED.followers, recruit_leads.followers),
            score = COALESCE(EXCLUDED.score, recruit_leads.score), notes = COALESCE(EXCLUDED.notes, recruit_leads.notes), updated_at = now()
          RETURNING *`,
@@ -279,23 +284,81 @@ export const teamTools: ToolSet = {
     run: async () => ({ playbook: PLAYBOOK_V1 }),
   },
   hq_training_record: {
-    description: "Record a practice or assessment result for a chatter or applicant. Cannot read results back.",
+    description:
+      "Record a practice or assessment result. Score each skill 0-100 (communication, professionalism, grammar, product knowledge, boundaries, customer service); the overall score sets the band: " +
+      "excellent (pass, recorded), pass (feedback), retrain (targeted training + reassessment assigned), fail (management notified, training assigned, human review flagged). Repeated failure is escalated to Atlas. Never decides employment.",
     input: {
       ...tgUser,
       kind: z.enum(["practice", "assessment"]),
       scenario: z.string().max(40).optional(),
       score: z.number().int().min(0).max(100),
+      skills: z
+        .object({
+          communication: z.number().int().min(0).max(100),
+          professionalism: z.number().int().min(0).max(100),
+          grammar: z.number().int().min(0).max(100),
+          product_knowledge: z.number().int().min(0).max(100),
+          boundaries: z.number().int().min(0).max(100),
+          customer_service: z.number().int().min(0).max(100),
+        })
+        .partial()
+        .optional(),
       strengths: z.string().max(1000).optional(),
       improvements: z.string().max(1000).optional(),
-      refresher_assigned: z.boolean().default(false),
     },
-    run: async (a) => {
-      const [row] = await query(
-        `INSERT INTO training_sessions (telegram_user_id, name, kind, scenario, score, strengths, improvements, refresher_assigned)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING id`,
-        [a.telegram_user_id, a.name, a.kind, a.scenario ?? null, a.score, a.strengths ?? null, a.improvements ?? null, a.refresher_assigned],
+    run: async (a, ctx) => {
+      const th = Object.fromEntries(
+        (await query<{ key: string; value: string }>(`SELECT key, value FROM settings WHERE key LIKE 'cara_%'`)).map((r) => [r.key, Number(r.value)]),
       );
-      return { saved: true, id: row.id };
+      const excellent = th.cara_band_excellent ?? 90;
+      const pass = th.cara_band_pass ?? 80;
+      const retrain = th.cara_band_retrain ?? 60;
+      const band = a.score >= excellent ? "excellent" : a.score >= pass ? "pass" : a.score >= retrain ? "retrain" : "fail";
+      const action = {
+        excellent: "Passed and recorded.",
+        pass: "Passed. Give the feedback and recommended improvements.",
+        retrain: "Targeted training assigned; reassessment due in 7 days.",
+        fail: "Failed. Management notified, further training assigned, flagged for human review.",
+      }[band];
+      const [row] = await query<{ id: string }>(
+        `INSERT INTO training_sessions (telegram_user_id, name, kind, scenario, score, strengths, improvements, refresher_assigned, band, action, skills)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) RETURNING id`,
+        [a.telegram_user_id, a.name, a.kind, a.scenario ?? null, a.score, a.strengths ?? null, a.improvements ?? null, band === "retrain" || band === "fail", band, action, a.skills ? JSON.stringify(a.skills) : null],
+      );
+      if (band === "retrain" || band === "fail") {
+        await query(
+          `INSERT INTO tasks (title, details, owner, due_at, created_by) VALUES ($1,$2,'cara', now() + interval '7 days', $3)`,
+          [`Reassess ${a.name} (${a.telegram_user_id})`, `Scored ${a.score} (${band}). Focus: ${a.improvements ?? "see last session"}`, ctx.agent],
+        );
+      }
+      let escalated = false;
+      if (band === "fail") {
+        await notify("team", `Cara Academy: ${a.name} scored ${a.score}/100 (${a.kind}) and failed. Further training assigned; flagged for human review. No employment decision is made by agents.`);
+        const [{ n }] = await query<{ n: number }>(
+          `SELECT COUNT(*)::int AS n FROM training_sessions WHERE telegram_user_id = $1 AND band = 'fail'
+             AND created_at > now() - (($2)::int || ' days')::interval`,
+          [a.telegram_user_id, th.cara_repeat_fail_days ?? 30],
+        );
+        if (n >= (th.cara_repeat_fail_count ?? 2)) {
+          escalated = true;
+          await notify(
+            "exec",
+            `${mentionFor("atlas")} ${a.name} has failed Cara's assessment ${n} times in ${th.cara_repeat_fail_days ?? 30} days. Management decision needed (training plan, shifts). Agents do not dismiss anyone.`,
+            { priority: "urgent", dedupeKey: `cara-repeat:${a.telegram_user_id}:${new Date().toISOString().slice(0, 10)}` },
+          );
+        }
+      }
+      return { saved: true, id: row.id, band, action, escalated_to_atlas: escalated };
     },
+  },
+  hq_training_history: {
+    description: "One chatter's own training history (scores, bands, what to improve), to see whether they are improving. Never share it with other chatters.",
+    input: { telegram_user_id: z.string() },
+    run: ({ telegram_user_id }) =>
+      query(
+        `SELECT created_at, kind, scenario, score, band, skills, improvements FROM training_sessions
+          WHERE telegram_user_id = $1 ORDER BY created_at DESC LIMIT 20`,
+        [telegram_user_id],
+      ),
   },
 };

@@ -50,6 +50,33 @@ After the first good deploy, set the hermes build variable `HERMES_IMAGE` to the
 
 ## 2. Day to day
 
+**Owner commands (Telegram, any HQ group):**
+
+| Command | What it does |
+| --- | --- |
+| `/approvals` | List what is waiting for you |
+| `/pause all` or `/pause <agent>` | Emergency stop: no tools and no AI until resumed |
+| `/resume all` or `/resume <agent>` | Undo a pause |
+| `/ai` | Switch each agent between Haiku and Grok (applies when hermes restarts; automatic if RAILWAY_API_TOKEN is set) |
+| `/permissions` | See standing permissions and revoke them |
+
+Approval cards have three buttons: Approve, Changes (you reply with what to change; the agent gets your note) and Deny. Cards expire after 72 hours by default: no answer means no. If Audrey blocked an item, Approve asks for a second tap within 60 seconds.
+
+**Workspaces (creators and businesses):** `nyla` is the default creator, `agency` the business. Ask Mia to onboard a new one; you approve activation. Each workspace's data is separated by the database itself (row-level security), and each can switch agents on or off.
+```sql
+UPDATE workspaces SET targets = '{"monthly_revenue_usd": 15000}' WHERE id = 'nyla';   -- monthly target
+SELECT id, name, status, services FROM workspaces;
+```
+
+**Audit log:** every tool call, approval decision, pause and model switch.
+```sql
+SELECT at, workspace_id, actor, action, outcome, error FROM audit_log ORDER BY at DESC LIMIT 50;
+```
+
+**Cara's score bands** live in `settings` (`cara_band_excellent` 90, `cara_band_pass` 80, `cara_band_retrain` 60, repeat-failure count and window).
+
+**Requirement tracker:** `docs/requirements.csv` (SYS-06). Statuses: pending, in development, blocked, ready for testing, tested/pass, tested/fail, approved. Only the owner moves a row to approved.
+
 **Scheduled reports:** each agent's schedule is in `agents.json` (`schedules`: cron in `HQ_TIMEZONE`, the prompt, posted to the agent's home group). On every hermes boot they are installed into that agent's Hermes cron as jobs named `hq:<id>`; jobs Nyla or an agent create themselves are left alone. Change a time or prompt → push → redeploy hermes.
 
 **OnlyMonster data:** hq-core syncs transactions every 30 minutes (90 days back on the first run), subscriptions every 6 hours, and rebuilds fan lists at 03:00 UTC. A webhook for an account triggers that account's sync within a minute. Ask Max for `hq_sync_status`, or:
@@ -71,7 +98,7 @@ INSERT INTO settings (key, value) VALUES ('vip_threshold_cents', '50000'), ('hig
 SELECT id, status, progress, attempts, error, updated_at FROM video_jobs ORDER BY id DESC LIMIT 10;
 UPDATE video_jobs SET status = 'queued', attempts = 0, error = NULL WHERE id = <id>;   -- retry
 ```
-Finished links are signed for 7 days; the files stay in the bucket under `leo/<date>/job-<id>/`.
+Finished links are signed for 7 days; the files stay in the bucket under `leo/<date>/job-<id>/`. leo-render sleeps (Railway Serverless) until hq-core wakes it with `POST /kick`; hq-core also re-checks every 2 minutes for queued or stuck jobs.
 
 **Connected accounts (Composio):** in Composio, create one MCP server per agent with only the apps that agent needs (Luna: X + Instagram; Ella: Zoho Mail + Calendar; Bella: Zoho Mail), connect Nyla's accounts, and put each URL in `COMPOSIO_MCP_URL_<AGENT>` on hermes.
 

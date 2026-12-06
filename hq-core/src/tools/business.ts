@@ -310,6 +310,7 @@ export const businessTools: ToolSet = {
       ),
   },
   hq_finance_summary: {
+    allWorkspaces: true,
     description:
       "Profit picture for a period: platform revenue (synced, USD), agency commission, expenses by currency, invoices paid in/out, and what is still open.",
     input: { period },

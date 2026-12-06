@@ -6,6 +6,8 @@ import { registerMcp, checkToolScopes } from "./mcp.js";
 import { registerWebhooks } from "./webhooks.js";
 import { startHqBot } from "./hq-bot.js";
 import { startSyncScheduler } from "./sync.js";
+import { startReports } from "./reports.js";
+import { registerInternal } from "./models.js";
 import { agents, groupChatIds } from "./agents.js";
 
 async function main() {
@@ -37,6 +39,7 @@ async function main() {
   await app.register(registerLlmProxy);
   await app.register(registerWebhooks);
   await app.register(registerMcp);
+  await app.register(registerInternal);
 
   // "::" listens on IPv4 and IPv6, which Railway's private network needs. Fall back where IPv6 is off.
   try {
@@ -47,11 +50,13 @@ async function main() {
   }
 
   const hqBot = startHqBot(app.log);
+  const stopReports = startReports(app.log);
   const stopSync = config.omToken ? startSyncScheduler(app.log) : (app.log.warn("OM_API_TOKEN not set: OnlyMonster sync is off"), () => undefined);
 
   const shutdown = async (signal: string) => {
     app.log.info({ signal }, "shutting down");
     stopSync();
+    stopReports();
     await hqBot?.stop().catch(() => undefined);
     await app.close().catch(() => undefined);
     await pool.end().catch(() => undefined);

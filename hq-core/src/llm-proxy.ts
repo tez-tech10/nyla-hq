@@ -4,6 +4,7 @@ import type { ReadableStream as WebReadableStream } from "node:stream/web";
 import { config } from "./config.js";
 import { getAgent, verifyToken } from "./agents.js";
 import { budgetFor, costCents, recordUsage, UsageSniffer } from "./usage.js";
+import { isPaused, notify } from "./guard.js";
 
 type Provider = "anthropic" | "xai";
 
@@ -63,7 +64,20 @@ export async function registerLlmProxy(app: FastifyInstance): Promise<void> {
       const realKey = provider === "anthropic" ? config.anthropicKey : config.xaiKey;
       if (!realKey) return providerError(provider, 503, `Nyla HQ proxy: no ${provider} key configured.`, reply);
 
+      if (await isPaused(agentId)) {
+        return providerError(provider, 400, `${agent.name} is paused by the owner (emergency pause). Do nothing until resumed.`, reply);
+      }
       const budget = await budgetFor(agentId);
+      const day = new Date().toISOString().slice(0, 10);
+      if (budget.capCents > 0 && budget.spentCents >= budget.capCents * 0.8) {
+        void notify(
+          "exec",
+          budget.blocked
+            ? `⛔ ${agent.name} hit today's AI cap ($${(budget.capCents / 100).toFixed(2)}) and is paused until 00:00 UTC.`
+            : `⚠️ ${agent.name} has used 80% of today's AI cap ($${(budget.spentCents / 100).toFixed(2)} of $${(budget.capCents / 100).toFixed(2)}).`,
+          { priority: budget.blocked ? "urgent" : "normal", dedupeKey: `budget:${budget.blocked ? 100 : 80}:${agentId}:${day}` },
+        ).catch(() => undefined);
+      }
       if (budget.blocked) {
         return providerError(
           provider,

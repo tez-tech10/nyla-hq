@@ -72,7 +72,7 @@ test("every tool named in agents.json exists, and chatter-facing bots have no da
   assert.ok(desk.tools.every((t) => t.startsWith("hq_check") || t.startsWith("hq_handover")));
   const cara = agents.find((a) => a.id === "cara")!;
   // Cara talks to chatters in DMs: practice material and write-only results, no business data.
-  assert.deepEqual([...cara.tools].sort(), ["hq_training_playbook", "hq_training_record", "hq_training_scenario"]);
+  assert.deepEqual([...cara.tools].sort(), ["hq_training_history", "hq_training_playbook", "hq_training_record", "hq_training_scenario"]);
   const luna = agents.find((a) => a.id === "luna")!;
   assert.ok(!luna.tools.some((t) => t.startsWith("om_")));
   // Nobody but Audrey records reviews; only agents that act outside HQ can request approvals.

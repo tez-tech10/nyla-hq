@@ -71,6 +71,19 @@ export const config = {
   /** Telegram usernames of the agent bots, e.g. {"atlas":"NylaHQ_Atlas_bot"} (no @). */
   botUsernames: jsonEnv<Record<string, string>>("BOT_USERNAMES", {}),
   roundTimeoutSec: Number(env("ROUND_TIMEOUT_SEC", "90")),
+  /** Telegram ids that may approve level-3 actions, pause agents and switch models. Default: Nyla and Tez. */
+  ownerTgIds: env("OWNER_TG_IDS")
+    .split(",")
+    .map((s) => s.trim())
+    .filter(Boolean),
+
+  /** Optional: lets /ai redeploy hermes so a model switch applies right away. */
+  railwayApiToken: env("RAILWAY_API_TOKEN"),
+  railwayHermesServiceId: env("RAILWAY_HERMES_SERVICE_ID"),
+  railwayEnvironmentId: env("RAILWAY_ENVIRONMENT_ID"),
+
+  /** Private URL of the worker (leo-render), woken when a video job is queued. */
+  workerUrl: env("WORKER_URL", "http://leo-render.railway.internal:8080"),
 
   agentsFile: findAgentsFile(),
 };

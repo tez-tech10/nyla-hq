@@ -3,10 +3,14 @@ import { query } from "../db.js";
 
 export interface ToolContext {
   agent: string;
+  /** Workspace the call runs in, or "all" for a consolidated view (cross_workspace agents only). */
+  workspace: string;
 }
 
 export interface ToolDef {
   description: string;
+  /** Read-only consolidated tools that may run with workspace "all". */
+  allWorkspaces?: boolean;
   input: z.ZodRawShape;
   run: (args: any, ctx: ToolContext) => Promise<unknown>;
 }

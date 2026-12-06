@@ -68,6 +68,22 @@ def dotenv(values: dict[str, str]) -> str:
     return "\n".join(lines) + "\n"
 
 
+def model_overrides(core: str, secret: str) -> dict:
+    """Owner's /ai choices (haiku or grok per agent) from hq-core. Falls back to agents.json if unreachable."""
+    import urllib.request
+
+    req = urllib.request.Request(f"{core}/internal/agent-models", headers={"x-hq-token": token_for(secret, "internal", "hermes")})
+    for attempt in range(3):
+        try:
+            with urllib.request.urlopen(req, timeout=5) as res:  # noqa: S310 - private network URL from config
+                data = json.loads(res.read().decode("utf-8"))
+                return {k: v for k, v in data.items() if v in ("haiku", "grok")}
+        except Exception as exc:  # noqa: BLE001
+            if attempt == 2:
+                print(f"[nyla-hq] model overrides unavailable ({exc}); using agents.json defaults", flush=True)
+    return {}
+
+
 def main() -> None:
     data = json.loads(AGENTS_FILE.read_text(encoding="utf-8"))
     groups: dict = data["groups"]
@@ -85,6 +101,7 @@ def main() -> None:
     atlas_bot_id = bot_id_from_token(env("TG_TOKEN_ATLAS", ""))
 
     group_ids = {key: env(g["env"]) for key, g in groups.items()}
+    overrides = model_overrides(core, secret)
 
     # Default profile: only hosts the multiplexed gateway; it has no bot of its own.
     write(HOME / "config.yaml", json.dumps({"gateway": {"multiplex_profiles": True}}, indent=2), 0o644)
@@ -106,7 +123,8 @@ def main() -> None:
         if takes_chatter_dms:
             allowed_users += chatters
 
-        provider = "xai" if agent["model"] == "grok" else "anthropic"
+        model_kind = overrides.get(aid) if agent.get("model_switchable") else None
+        provider = "xai" if (model_kind or agent["model"]) == "grok" else "anthropic"
         model_id = grok if provider == "xai" else haiku
         proxy_token = token_for(secret, "proxy", aid)
         mcp_token = token_for(secret, "mcp", aid)

@@ -45,6 +45,7 @@ export async function revenueSummary(p: (typeof import("./common.js").PERIODS)[n
 
 export const moneyTools: ToolSet = {
   hq_revenue_summary: {
+    allWorkspaces: true,
     description:
       "Revenue for a period from the synced transactions: total, change vs the previous period of the same length, by type (subscription, message/PPV, tip, post…) and by account.",
     input: { period, platform_account_id: z.string().optional().describe("Limit to one account") },
@@ -69,6 +70,7 @@ export const moneyTools: ToolSet = {
     },
   },
   hq_fan_segments: {
+    allWorkspaces: true,
     description:
       "How many fans are in each list per account: vip, high_spender, repeat_buyer, new_subscriber, non_buyer, inactive_spender, plus renewing in the next 7 days.",
     input: {},
@@ -132,6 +134,7 @@ export const moneyTools: ToolSet = {
     },
   },
   hq_sync_status: {
+    allWorkspaces: true,
     description: "When OnlyMonster data was last synced, and any sync errors. Check this before quoting numbers.",
     input: {},
     run: () => query(`SELECT key, last_ok_at, last_run_at, cursor_time, rows_last, last_error FROM sync_state ORDER BY key`),

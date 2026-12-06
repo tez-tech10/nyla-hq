@@ -6,12 +6,11 @@
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { resolve } from "node:path";
-import { z } from "zod";
 
 const url = process.env.TEST_DATABASE_URL;
 const skip = !url && "set TEST_DATABASE_URL to run database tests";
 
-if (url) process.env.DATABASE_URL = url;
+process.env.DATABASE_URL = url ?? "postgres://unused@localhost/none";
 process.env.HQ_SHARED_SECRET ??= "s3cret";
 process.env.NYLA_TG_ID ??= "111";
 process.env.ADMIN_TG_ID ??= "222";
@@ -19,15 +18,20 @@ process.env.HQ_TIMEZONE = "UTC";
 process.env.AGENTS_FILE ??= resolve(import.meta.dirname, "../../agents.json");
 
 const { migrate, pool, query } = await import("../src/db.js");
-const { TOOLS } = await import("../src/tools/index.js");
+const { runTool } = await import("../src/mcp.js");
 const { refreshFanTotals, rebuildSegments } = await import("../src/sync.js");
 const { reviewedSincePosted, markPosted, markCardUpdated } = await import("../src/approvals.js");
 
-const call = (name: string, args: Record<string, unknown> = {}, agent = "atlas") => {
-  const t = TOOLS[name];
-  assert.ok(t, `tool ${name}`);
-  // Apply zod defaults the way the MCP server does.
-  return t.run(z.object(t.input).parse(args), { agent }) as Promise<any>;
+/** Calls a tool exactly as an agent would (workspace, pause, audit, validation). Throws on tool errors. */
+const call = async (name: string, args: Record<string, unknown> = {}, agent = "atlas"): Promise<any> => {
+  const out = await runTool(agent, name, args);
+  if (!out.ok) throw new Error(out.message);
+  return out.result;
+};
+const callErr = async (name: string, args: Record<string, unknown>, agent: string): Promise<string> => {
+  const out = await runTool(agent, name, args);
+  assert.equal(out.ok, false, `${name} should have failed`);
+  return (out as any).message;
 };
 
 before(async () => {
@@ -193,4 +197,159 @@ test("Atlas's daily brief and Cara's training tools", { skip }, async () => {
   assert.ok((await call("hq_training_playbook", {}, "cara")).playbook.length > 100);
   const rec = await call("hq_training_record", { telegram_user_id: "900", name: "Sam", kind: "practice", scenario: sc.key, score: 72 }, "cara");
   assert.equal(rec.saved, true);
+});
+
+// ───────────────────────── Phase 1 ─────────────────────────
+
+test("workspaces: each creator only sees its own data, enforced by the database", { skip }, async () => {
+  await query(`INSERT INTO workspaces (id, name, kind, services) VALUES ('lexi', 'Lexi', 'creator', ARRAY['max','atlas','mia'])`);
+  await query(`INSERT INTO platform_accounts (platform, om_account_id, platform_account_id, name, username, workspace_id) VALUES ('onlyfans','om2','pa2','Lexi','lexi','lexi')`);
+  await query(
+    `INSERT INTO transactions (id, platform, platform_account_id, fan_id, type, status, amount_cents, occurred_at) VALUES ('lx1','onlyfans','pa2','g1','tip','done',100000, now() - interval '1 day')`,
+  );
+  const [t] = await query<{ workspace_id: string }>(`SELECT workspace_id FROM transactions WHERE id = 'lx1'`);
+  assert.equal(t!.workspace_id, "lexi", "transaction inherits its account's workspace");
+
+  const nyla = await call("hq_revenue_summary", { period: "last_7_days" }, "max");
+  assert.equal(nyla.total_usd, 659.99);
+  const lexi = await call("hq_revenue_summary", { period: "last_7_days", workspace: "lexi" }, "max");
+  assert.equal(lexi.total_usd, 1000);
+  const all = await call("hq_revenue_summary", { period: "last_7_days", workspace: "all" }, "max");
+  assert.equal(all.total_usd, 1659.99);
+
+  assert.match(await callErr("hq_revenue_summary", { period: "today", workspace: "all" }, "luna"), /one workspace/);
+  assert.match(await callErr("hq_calendar_list", { workspace: "lexi" }, "luna"), /not active for workspace lexi/);
+  assert.match(await callErr("hq_tasks_list", { workspace: "nope" }, "mia"), /Unknown workspace/);
+  assert.match(await callErr("hq_fan_list", { segment: "vip", workspace: "all" }, "max"), /one workspace at a time/);
+
+  // A Lexi task is invisible from Nyla's workspace, and can't be written there by mistake.
+  await call("hq_task_create", { title: "Lexi shoot list", workspace: "lexi" }, "mia");
+  const nylaTasks = await call("hq_tasks_list", {}, "mia");
+  assert.ok(!nylaTasks.some((x: any) => x.title === "Lexi shoot list"));
+  const { withWorkspace } = await import("../src/db.js");
+  await assert.rejects(
+    withWorkspace("nyla", () => query(`INSERT INTO tasks (title, workspace_id) VALUES ('sneaky', 'lexi')`)),
+    /row-level security/,
+  );
+});
+
+test("workspace onboarding: create, profile versioning, activation needs the owner", { skip }, async () => {
+  const created = await call("hq_workspace_create", { id: "mira", name: "Mira", kind: "creator", reason: "Signed after trial", services: ["mia", "max"] }, "mia");
+  assert.equal(created.status, "onboarding");
+  const ap = await query<any>(`SELECT * FROM approvals WHERE id = $1`, [created.approval_id]);
+  assert.equal(ap[0].level, 3);
+  assert.equal(ap[0].workspace_id, "mira");
+  assert.match(await call("hq_workspace_update", { workspace: "mira", status: "active" }, "mia").then((r) => r.error), /owner decisions/);
+  await call("hq_workspace_update", { workspace: "mira", profile: { tone: "playful", boundaries: "no face" }, owner_said_so: true, source: "test" }, "mia");
+  const prof = await call("hq_profile_get", { workspace: "mira" }, "mia");
+  assert.equal(prof.profile.tone, "playful");
+  assert.ok(prof.missing_fields.includes("pricing"));
+  const [{ n }] = await query<{ n: number }>(`SELECT COUNT(*)::int AS n FROM workspace_profile_versions WHERE workspace_id = 'mira'`);
+  assert.equal(n, 1);
+  const { decide, execute } = await import("../src/approvals.js");
+  await execute((await decide(String(created.approval_id), true, "Nyla"))!);
+  const [ws] = await query<{ status: string }>(`SELECT status FROM workspaces WHERE id = 'mira'`);
+  assert.equal(ws!.status, "active");
+});
+
+test("approvals v2: levels, expiry, changes, standing permissions, Atlas level 2", { skip }, async () => {
+  const { decide, expireStale, requestChanges, getApproval } = await import("../src/approvals.js");
+  // Spending is always level 3, even if the agent asks for level 2.
+  const spend = await call("hq_request_approval", { action: "manual", summary: "Boost the X post", level: 2, cost_usd: 20 }, "jade");
+  assert.equal(spend.level, 3);
+  assert.match(await call("hq_approval_decide", { approval_id: spend.approval_id, approve: true, reason: "fine" }, "atlas").then((r) => r.error), /only the owner/);
+
+  const l2 = await call("hq_request_approval", { action: "manual", summary: "Move Luna's Monday report to 09:00", level: 2 }, "luna");
+  assert.equal(l2.level, 2);
+  assert.match(await call("hq_approval_decide", { approval_id: l2.approval_id, approve: true, reason: "looks fine" }, "max").then((r) => r.error), /Only Atlas/);
+  const ok = await call("hq_approval_decide", { approval_id: l2.approval_id, approve: true, reason: "No conflicts" }, "atlas");
+  assert.equal(ok.status, "executed");
+  const [note] = await query<{ text: string }>(`SELECT text FROM notifications WHERE chat_key = 'social' ORDER BY id DESC LIMIT 1`);
+  assert.match(note!.text, /Atlas approved/);
+
+  // Silence never approves.
+  const silent = await call("hq_request_approval", { action: "manual", summary: "Send outreach to LingerieCo", expires_hours: 1 }, "bella");
+  await query(`UPDATE approvals SET expires_at = now() - interval '1 minute' WHERE id = $1`, [silent.approval_id]);
+  assert.equal(await decide(String(silent.approval_id), true, "Nyla"), undefined, "expired approvals can't be approved");
+  const expired = await expireStale();
+  assert.ok(expired.some((r) => r.id === String(silent.approval_id)));
+
+  const chg = await call("hq_request_approval", { action: "manual", summary: "Post the gym teaser" }, "luna");
+  await requestChanges(String(chg.approval_id), "Use the second hook", "Nyla");
+  const st = await call("hq_approval_status", { approval_id: chg.approval_id }, "luna");
+  assert.equal(st.status, "changes_requested");
+  assert.equal(st.changes_notes, "Use the second hook");
+
+  // Standing permission: Luna may post on X up to 2 times a day.
+  const grant = await call(
+    "hq_request_approval",
+    { action: "standing.grant", summary: "Luna may post approved captions on X", payload: { agent: "luna", action: "manual", limits: { max_per_day: 2, platforms: ["x"] }, days: 30 } },
+    "luna",
+  );
+  const { execute } = await import("../src/approvals.js");
+  await execute((await decide(String(grant.approval_id), true, "Nyla"))!);
+  const p1 = await call("hq_request_approval", { action: "manual", summary: "Post 1", payload: { platform: "x" } }, "luna");
+  const p2 = await call("hq_request_approval", { action: "manual", summary: "Post 2", payload: { platform: "x" } }, "luna");
+  const p3 = await call("hq_request_approval", { action: "manual", summary: "Post 3", payload: { platform: "x" } }, "luna");
+  const ig = await call("hq_request_approval", { action: "manual", summary: "Post IG", payload: { platform: "instagram" } }, "luna");
+  assert.deepEqual([p1.status, p2.status, p3.status, ig.status], ["approved", "approved", "pending", "pending"]);
+  assert.equal((await getApproval(p1.approval_id))!.decided_by?.startsWith("standing:"), true);
+});
+
+test("emergency pause stops tools; every call is audited without secrets", { skip }, async () => {
+  const { clearPauseCache } = await import("../src/guard.js");
+  await query(`INSERT INTO pauses (scope, paused_by) VALUES ('max', 'Nyla')`);
+  clearPauseCache();
+  assert.match(await callErr("hq_revenue_summary", { period: "today" }, "max"), /paused/);
+  await call("hq_tasks_list", {}, "mia"); // others still work
+  await query(`UPDATE pauses SET resumed_at = now() WHERE scope = 'max'`);
+  clearPauseCache();
+  await call("hq_revenue_summary", { period: "today" }, "max");
+  await call("hq_crm_add", { contact_name: "Ana", contact: "ana@example.com", notes: "api_key=should-stay-in-notes" }, "bella");
+  const rows = await query<any>(`SELECT actor, action, outcome, workspace_id, input FROM audit_log ORDER BY id`);
+  assert.ok(rows.some((r) => r.actor === "max" && r.outcome === "denied"));
+  assert.ok(rows.some((r) => r.actor === "bella" && r.action === "hq_crm_add" && r.workspace_id === "agency"));
+  const { redact } = await import("../src/guard.js");
+  assert.deepEqual(redact({ api_key: "x", nested: { token: "y", ok: 1 } }), { api_key: "[redacted]", nested: { token: "[redacted]", ok: 1 } });
+});
+
+test("Cara: four bands, reassessment task, repeated failure escalates to Atlas", { skip }, async () => {
+  const rec = (score: number) =>
+    call("hq_training_record", { telegram_user_id: "777", name: "Jo", kind: "assessment", score, skills: { grammar: score } }, "cara");
+  assert.equal((await rec(95)).band, "excellent");
+  assert.equal((await rec(85)).band, "pass");
+  const r = await rec(70);
+  assert.equal(r.band, "retrain");
+  const tasks = await query<{ title: string }>(`SELECT title FROM tasks WHERE owner = 'cara'`);
+  assert.ok(tasks.some((t) => t.title.startsWith("Reassess Jo")));
+  assert.equal((await rec(40)).escalated_to_atlas, false);
+  assert.equal((await rec(45)).escalated_to_atlas, true);
+  const esc = await query<{ text: string }>(`SELECT text FROM notifications WHERE chat_key = 'exec' AND text LIKE '%Jo has failed%'`);
+  assert.equal(esc.length, 1);
+  const hist = await call("hq_training_history", { telegram_user_id: "777" }, "cara");
+  assert.equal(hist.length, 5);
+  assert.equal(hist[0].band, "fail");
+});
+
+test("Max: target pace and draft payroll that needs owner approval", { skip }, async () => {
+  await query(`UPDATE workspaces SET targets = '{"monthly_revenue_usd": 15000}' WHERE id = 'nyla'`);
+  const pace = await call("hq_target_pace", {}, "max");
+  assert.equal(pace.target_usd, 15000);
+  assert.ok(["behind", "slightly_behind", "on_track"].includes(pace.status));
+  assert.ok(pace.projected_month_usd >= 0);
+
+  const [st] = await query<{ id: string }>(`INSERT INTO staff (name, telegram_user_id, pay_type, hourly_rate_cents) VALUES ('Kai','888','hourly',1000) RETURNING id`);
+  const start = new Date(Date.now() - 2 * 86_400_000);
+  await query(`INSERT INTO shifts (staff_id, telegram_user_id, name, started_at, ended_at) VALUES ($1,'888','Kai',$2,$3)`, [
+    st!.id,
+    start,
+    new Date(start.getTime() + 5 * 3_600_000),
+  ]);
+  const d = (x: number) => new Date(Date.now() + x * 86_400_000).toISOString().slice(0, 10);
+  const run = await call("hq_payroll_calculate", { start: d(-5), end: d(1) }, "max");
+  const kai = run.lines.find((l: any) => l.name === "Kai");
+  assert.equal(kai.hours, 5);
+  assert.equal(kai.total_usd, 50);
+  assert.ok(run.approval_id, "payroll goes to the owner");
+  assert.ok(run.issues.some((i: string) => /no pay terms/.test(i)), "staff without pay terms are flagged");
 });

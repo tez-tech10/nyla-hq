@@ -52,7 +52,11 @@
         "hq_handovers_recent",
         "hq_sync_status",
         "hq_request_approval",
-        "hq_approval_status"
+        "hq_approval_status",
+        "hq_approval_decide",
+        "hq_target_pace",
+        "hq_workspaces_list",
+        "hq_profile_get"
       ],
       "toolsets_extra": [
         "kanban"
@@ -66,7 +70,9 @@
           "cron": "0 9 * * *",
           "prompt": "Write Nyla's morning briefing. Call hq_daily_brief once, then post: 1) money yesterday vs the day before, 2) what needs Nyla today (approvals, overdue tasks, reminders), 3) team (shifts, handovers, anything odd), 4) production (video jobs, posts today), 5) one recommendation. Short, plain, numbers first. Mention the agent who owns each issue with @."
         }
-      ]
+      ],
+      "model_switchable": true,
+      "cross_workspace": true
     },
     {
       "id": "audrey",
@@ -88,7 +94,9 @@
         "hq_approval_status",
         "hq_calendar_list",
         "hq_brief_list",
-        "hq_document_list"
+        "hq_document_list",
+        "hq_profile_get",
+        "hq_workspaces_list"
       ],
       "self_improve": false,
       "daily_cap_usd": 2.0,
@@ -99,7 +107,8 @@
           "cron": "0 */2 * * *",
           "prompt": "Call hq_review_queue. For each item check accuracy, tone, brand safety, platform rules, money and legal risk, and record a verdict with hq_review_record. Then post one short line per item reviewed. If there is nothing worth reporting, reply with exactly [SILENT]."
         }
-      ]
+      ],
+      "model_switchable": true
     },
     {
       "id": "penny",
@@ -117,7 +126,9 @@
         "hq_shifts_recent",
         "hq_handovers_recent",
         "hq_staff_list",
-        "hq_task_create"
+        "hq_task_create",
+        "hq_profile_get",
+        "hq_sales_attribution"
       ],
       "self_improve": false,
       "daily_cap_usd": 1.0,
@@ -128,7 +139,8 @@
           "cron": "0 10 * * *",
           "prompt": "Daily chatter report for yesterday. Use om_chatter_metrics (yesterday 00:00 to today 00:00 in the HQ timezone), hq_shifts_recent (days 1) and hq_handovers_recent. Post per chatter: hours, chats, messages, paid messages sold, tips. Flag no-shows, short shifts, weak sales, and handovers that mention problems."
         }
-      ]
+      ],
+      "model_switchable": true
     },
     {
       "id": "max",
@@ -151,7 +163,14 @@
         "om_overview",
         "om_transactions",
         "om_subscriptions",
-        "om_fan"
+        "om_fan",
+        "hq_target_pace",
+        "hq_sales_attribution",
+        "hq_payroll_calculate",
+        "hq_request_approval",
+        "hq_approval_status",
+        "hq_workspaces_list",
+        "hq_profile_get"
       ],
       "self_improve": false,
       "daily_cap_usd": 1.5,
@@ -160,7 +179,7 @@
           "id": "daily-revenue",
           "name": "Daily revenue",
           "cron": "30 9 * * *",
-          "prompt": "Check hq_sync_status, then hq_revenue_summary for yesterday. Post total, change vs the day before, the split by type and by account, and one thing to act on. If sync is stale, say so first."
+          "prompt": "Check hq_sync_status, then hq_revenue_summary for yesterday and hq_target_pace. Post total, change vs the day before, the split by type and by account, the month's pace against target, and one thing to act on. If sync is stale, say so first. Do this for each active creator in hq_workspaces_list (pass workspace)."
         },
         {
           "id": "weekly-fans",
@@ -168,7 +187,9 @@
           "cron": "0 10 * * 1",
           "prompt": "Weekly fan report. Use hq_fan_segments, hq_top_spenders for last_7_days and hq_fan_list for vip, inactive_spender and renewing_soon (limit 10 each). Post counts per list, the top spenders, and who the chatters should focus on this week (fan ids only, never message fans yourself)."
         }
-      ]
+      ],
+      "model_switchable": true,
+      "cross_workspace": true
     },
     {
       "id": "cara",
@@ -184,11 +205,13 @@
       "tools": [
         "hq_training_scenario",
         "hq_training_playbook",
-        "hq_training_record"
+        "hq_training_record",
+        "hq_training_history"
       ],
       "self_improve": false,
       "daily_cap_usd": 3.0,
-      "schedules": []
+      "schedules": [],
+      "model_switchable": true
     },
     {
       "id": "mia",
@@ -208,7 +231,15 @@
         "hq_task_create",
         "hq_task_update",
         "hq_tasks_list",
-        "om_members"
+        "om_members",
+        "hq_workspaces_list",
+        "hq_workspace_create",
+        "hq_workspace_update",
+        "hq_account_assign",
+        "hq_profile_get",
+        "hq_request_approval",
+        "hq_approval_status",
+        "om_accounts"
       ],
       "self_improve": false,
       "daily_cap_usd": 1.0,
@@ -219,7 +250,8 @@
           "cron": "15 9 * * *",
           "prompt": "Call hq_tasks_list with due_within_days 2. Post overdue first, then due today and tomorrow, each with its owner (@mention agents, name people). If there is nothing worth reporting, reply with exactly [SILENT]."
         }
-      ]
+      ],
+      "model_switchable": true
     },
     {
       "id": "maya",
@@ -237,7 +269,8 @@
         "om_vault_media",
         "om_vault_tags",
         "hq_content_log",
-        "hq_content_overview"
+        "hq_content_overview",
+        "hq_profile_get"
       ],
       "self_improve": false,
       "daily_cap_usd": 1.0,
@@ -248,7 +281,8 @@
           "cron": "0 11 * * 1",
           "prompt": "Weekly content check. Use hq_content_overview and om_vault_folders for each account. Post: unused stock by folder, what is running low, oldest unused items worth using, and pricing ideas from what sold."
         }
-      ]
+      ],
+      "model_switchable": true
     },
     {
       "id": "sophie",
@@ -268,7 +302,8 @@
         "tw_user",
         "tw_search",
         "hq_request_approval",
-        "hq_approval_status"
+        "hq_approval_status",
+        "hq_profile_get"
       ],
       "self_improve": false,
       "daily_cap_usd": 1.0,
@@ -279,7 +314,9 @@
           "cron": "0 12 * * *",
           "prompt": "Call hq_recruit_list. Post counts per stage, candidates whose next step is today or overdue, and suggested next actions. Outreach needs approval first. If there is nothing worth reporting, reply with exactly [SILENT]."
         }
-      ]
+      ],
+      "model_switchable": true,
+      "default_workspace": "agency"
     },
     {
       "id": "nova",
@@ -296,7 +333,8 @@
         "tw_user",
         "tw_user_tweets",
         "hq_research_save",
-        "hq_research_list"
+        "hq_research_list",
+        "hq_profile_get"
       ],
       "self_improve": false,
       "daily_cap_usd": 1.0,
@@ -307,7 +345,8 @@
           "cron": "0 11 * * *",
           "prompt": "Find today's opportunities for Nyla on X. Run 2-4 tw_search queries on her niche and on competitors from hq_research_list (kind competitor). Save the best 3-5 with hq_research_save, then post them: what it is, why it works, how Nyla could use it."
         }
-      ]
+      ],
+      "model_switchable": true
     },
     {
       "id": "ruby",
@@ -324,12 +363,14 @@
         "hq_brief_update",
         "hq_brief_list",
         "hq_research_list",
-        "hq_research_save"
+        "hq_research_save",
+        "hq_profile_get"
       ],
       "self_improve": true,
       "daily_cap_usd": 2.0,
       "schedules": [],
-      "myreels": true
+      "myreels": true,
+      "model_switchable": true
     },
     {
       "id": "leo",
@@ -345,12 +386,14 @@
         "hq_video_job_create",
         "hq_video_job_status",
         "hq_brief_list",
-        "hq_brief_update"
+        "hq_brief_update",
+        "hq_profile_get"
       ],
       "self_improve": false,
       "daily_cap_usd": 1.0,
       "schedules": [],
-      "myreels": true
+      "myreels": true,
+      "model_switchable": true
     },
     {
       "id": "luna",
@@ -370,7 +413,8 @@
         "hq_brief_list",
         "hq_video_job_status",
         "hq_request_approval",
-        "hq_approval_status"
+        "hq_approval_status",
+        "hq_profile_get"
       ],
       "self_improve": false,
       "daily_cap_usd": 1.0,
@@ -381,7 +425,8 @@
           "cron": "0 8 * * *",
           "prompt": "Call hq_calendar_list with days 1. Post today's schedule: time, platform, caption start, and approval status. Flag anything not yet approved. If there is nothing worth reporting, reply with exactly [SILENT]."
         }
-      ]
+      ],
+      "model_switchable": true
     },
     {
       "id": "jade",
@@ -404,7 +449,8 @@
         "hq_campaign_list",
         "hq_research_list",
         "hq_request_approval",
-        "hq_approval_status"
+        "hq_approval_status",
+        "hq_profile_get"
       ],
       "self_improve": false,
       "daily_cap_usd": 1.0,
@@ -415,7 +461,8 @@
           "cron": "0 12 * * 1",
           "prompt": "Weekly growth report. Use hq_link_performance for last_7_days and hq_campaign_list. Post best and worst links by subscribers and conversion, campaign spend vs results, and what to scale, fix or stop."
         }
-      ]
+      ],
+      "model_switchable": true
     },
     {
       "id": "bella",
@@ -434,7 +481,9 @@
         "hq_document_save",
         "hq_document_list",
         "hq_request_approval",
-        "hq_approval_status"
+        "hq_approval_status",
+        "hq_profile_get",
+        "hq_workspaces_list"
       ],
       "self_improve": false,
       "daily_cap_usd": 1.0,
@@ -445,7 +494,9 @@
           "cron": "30 10 * * *",
           "prompt": "Call hq_crm_list. Post leads whose next step is due today or overdue, with the suggested next message (drafts only; sending needs approval). If there is nothing worth reporting, reply with exactly [SILENT]."
         }
-      ]
+      ],
+      "model_switchable": true,
+      "default_workspace": "agency"
     },
     {
       "id": "ella",
@@ -465,7 +516,8 @@
         "hq_task_create",
         "hq_calendar_list",
         "hq_request_approval",
-        "hq_approval_status"
+        "hq_approval_status",
+        "hq_profile_get"
       ],
       "self_improve": false,
       "daily_cap_usd": 1.0,
@@ -476,7 +528,8 @@
           "cron": "30 8 * * *",
           "prompt": "Write Nyla's agenda for today: hq_reminder_list (hours 24), hq_tasks_list (due_within_days 1), hq_calendar_list (days 1), and her calendar through Composio if connected. One short list in time order."
         }
-      ]
+      ],
+      "model_switchable": true
     },
     {
       "id": "oscar",
@@ -498,7 +551,10 @@
         "hq_commission_estimate",
         "hq_revenue_summary",
         "hq_document_save",
-        "hq_document_list"
+        "hq_document_list",
+        "hq_workspaces_list",
+        "hq_profile_get",
+        "hq_payroll_calculate"
       ],
       "self_improve": false,
       "daily_cap_usd": 1.0,
@@ -509,7 +565,9 @@
           "cron": "0 10 1 * *",
           "prompt": "Monthly finance report for last month. Use hq_finance_summary (last_month), hq_commission_estimate (last_month), hq_expense_list (last_month) and hq_invoice_list. Post revenue, commission, expenses by category, rough net, and invoices open or overdue. Not tax advice."
         }
-      ]
+      ],
+      "model_switchable": true,
+      "cross_workspace": true
     },
     {
       "id": "victor",
@@ -531,7 +589,10 @@
         "hq_link_performance",
         "hq_usage_summary",
         "om_accounts",
-        "om_overview"
+        "om_overview",
+        "hq_target_pace",
+        "hq_workspaces_list",
+        "hq_profile_get"
       ],
       "self_improve": true,
       "daily_cap_usd": 2.0,
@@ -542,7 +603,9 @@
           "cron": "0 16 * * 5",
           "prompt": "Weekly strategy note. Look at hq_revenue_summary (this_week and last_week), hq_fan_segments, hq_link_performance (last_7_days), hq_crm_list and hq_research_list (days 7). Post: what changed, the biggest lever, and three concrete moves for next week with the owner agent @mentioned."
         }
-      ]
+      ],
+      "model_switchable": true,
+      "cross_workspace": true
     },
     {
       "id": "penny-desk",
@@ -563,7 +626,8 @@
       ],
       "self_improve": false,
       "daily_cap_usd": 1.0,
-      "schedules": []
+      "schedules": [],
+      "model_switchable": false
     }
   ],
   "router": {

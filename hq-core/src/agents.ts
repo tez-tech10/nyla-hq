@@ -16,6 +16,12 @@ export interface Agent {
   self_improve?: boolean;
   chatter_dm?: boolean;
   chatter_room?: boolean;
+  /** Workspace used when a tool call names none (default: the default workspace setting). */
+  default_workspace?: string;
+  /** May pass workspace "all" for consolidated views across every creator and business. */
+  cross_workspace?: boolean;
+  /** Owner can switch this agent between haiku and grok with /ai. */
+  model_switchable?: boolean;
 }
 
 export interface Group {
@@ -59,12 +65,13 @@ export function groupKeyForChat(chatId: string | number): string | undefined {
 }
 
 /** Tokens are derived, so hermes/render.py and hq-core never need to exchange them. */
-export function deriveToken(purpose: "proxy" | "mcp", agentId: string): string {
+export function deriveToken(purpose: "proxy" | "mcp" | "internal" | "worker", agentId: string): string {
   return createHmac("sha256", config.sharedSecret).update(`${purpose}:${agentId}`).digest("hex");
 }
 
-export function verifyToken(purpose: "proxy" | "mcp", agentId: string, presented: string | undefined): boolean {
-  if (!presented || !byId.has(agentId)) return false;
+export function verifyToken(purpose: "proxy" | "mcp" | "internal" | "worker", agentId: string, presented: string | undefined): boolean {
+  const serviceToken = purpose === "internal" || purpose === "worker";
+  if (!presented || (!serviceToken && !byId.has(agentId))) return false;
   const expected = Buffer.from(deriveToken(purpose, agentId));
   const given = Buffer.from(presented);
   return expected.length === given.length && timingSafeEqual(expected, given);

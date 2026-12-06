@@ -4,11 +4,13 @@ import { teamTools } from "./team.js";
 import { contentTools } from "./content.js";
 import { businessTools } from "./business.js";
 import { execTools } from "./exec.js";
+import { workspaceTools } from "./workspaces.js";
+import { payrollTools } from "./payroll.js";
 import type { ToolSet } from "./common.js";
 
 export type { ToolContext, ToolDef, ToolSet } from "./common.js";
 
-const sets: ToolSet[] = [onlymonsterTools, moneyTools, teamTools, contentTools, businessTools, execTools];
+const sets: ToolSet[] = [onlymonsterTools, moneyTools, teamTools, contentTools, businessTools, execTools, workspaceTools, payrollTools];
 
 /** Every tool hq-core serves. Each agent only sees the ones agents.json lists for it. */
 export const TOOLS: ToolSet = {};
