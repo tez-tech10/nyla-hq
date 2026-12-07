@@ -85,6 +85,9 @@ export const config = {
   /** Public https URL of hq-core, used for dashboard login links. */
   publicUrl: env("PUBLIC_URL", process.env.RAILWAY_PUBLIC_DOMAIN ? `https://${process.env.RAILWAY_PUBLIC_DOMAIN}` : ""),
 
+  /** Where the dashboard is served (Netlify). Login links point here. Falls back to PUBLIC_URL/app. */
+  dashboardUrl: env("DASHBOARD_URL"),
+
   /** Private URL of the worker (leo-render), woken when a video job is queued. */
   workerUrl: env("WORKER_URL", "http://leo-render.railway.internal:8080"),
 

@@ -57,10 +57,11 @@ function cookieValue(req: FastifyRequest, name: string): string | undefined {
 
 /** One-time login link for an owner (called by the HQ bot's /dashboard command). */
 export async function createLoginLink(tgUserId: string): Promise<string | undefined> {
-  if (!owners().has(tgUserId) || !config.publicUrl) return undefined;
+  const base = (config.dashboardUrl || config.publicUrl).replace(/\/$/, "");
+  if (!owners().has(tgUserId) || !base) return undefined;
   const nonce = randomBytes(24).toString("hex");
   await pool.query(`INSERT INTO dashboard_logins (nonce, tg_user_id, expires_at) VALUES ($1,$2, now() + interval '10 minutes')`, [nonce, tgUserId]);
-  return `${config.publicUrl.replace(/\/$/, "")}/auth?n=${nonce}`;
+  return `${base}/auth?n=${nonce}`;
 }
 
 const MIME: Record<string, string> = {
@@ -77,6 +78,25 @@ function publicDir(): string {
 }
 
 type Req = FastifyRequest & { owner?: string };
+
+/** CSRF check: a change must come from this host or from the dashboard's own address (Netlify). */
+export function originAllowed(origin: string, host: string): boolean {
+  if (!origin) return false;
+  let o: URL;
+  try {
+    o = new URL(origin);
+  } catch {
+    return false;
+  }
+  if (host && o.host === host) return true;
+  return [config.dashboardUrl, config.publicUrl].filter(Boolean).some((u) => {
+    try {
+      return new URL(u).host === o.host;
+    } catch {
+      return false;
+    }
+  });
+}
 
 export async function registerDashboard(app: FastifyInstance): Promise<void> {
   const dir = publicDir();
@@ -108,7 +128,7 @@ export async function registerDashboard(app: FastifyInstance): Promise<void> {
     await audit({ actor: `owner:${uid}`, action: "dashboard.login", outcome: "ok" });
     return reply
       .header("set-cookie", `${COOKIE}=${makeSession(uid)}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=${SESSION_DAYS * 86400}`)
-      .redirect("/app/");
+      .redirect(config.dashboardUrl ? "/" : "/app/");
   });
   app.post("/logout", (_req, reply) => reply.header("set-cookie", `${COOKIE}=; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=0`).send({ ok: true }));
 
@@ -120,8 +140,9 @@ export async function registerDashboard(app: FastifyInstance): Promise<void> {
       if (req.method !== "GET") {
         // CSRF: mutations must come from this site.
         const origin = String(req.headers.origin ?? req.headers.referer ?? "");
-        const host = String(req.headers["x-forwarded-host"] ?? req.headers.host ?? "");
-        if (!origin || !host || !new URL(origin).host.endsWith(host)) return reply.code(403).send({ error: "bad origin" });
+        if (!originAllowed(origin, String(req.headers["x-forwarded-host"] ?? req.headers.host ?? ""))) {
+          return reply.code(403).send({ error: "bad origin" });
+        }
       }
       req.owner = uid;
     });

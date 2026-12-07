@@ -1,0 +1,29 @@
+# Nyla HQ dashboard on Netlify. Static files are served from here; everything that needs the
+# server goes to hq-core through Netlify's proxy, so the browser only talks to this one address
+# and the login cookie stays first-party.
+
+[[redirects]]
+  from = "/api/*"
+  to = "https://hq-core-production.up.railway.app/api/:splat"
+  status = 200
+  force = true
+
+[[redirects]]
+  from = "/auth"
+  to = "https://hq-core-production.up.railway.app/auth"
+  status = 200
+  force = true
+
+[[redirects]]
+  from = "/logout"
+  to = "https://hq-core-production.up.railway.app/logout"
+  status = 200
+  force = true
+
+[[headers]]
+  for = "/*"
+  [headers.values]
+    X-Frame-Options = "DENY"
+    Referrer-Policy = "no-referrer"
+    X-Content-Type-Options = "nosniff"
+    Cache-Control = "no-cache"

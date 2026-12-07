@@ -138,3 +138,13 @@ test("dashboard sessions are signed, expire, and only owners get in", async () =
   assert.equal(readSession(makeSession("999")), undefined, "not an owner");
   assert.equal(readSession(makeSession("111", Date.now() - 31 * 86_400_000)), undefined, "expired");
 });
+
+test("dashboard accepts changes only from its own addresses", async () => {
+  const { config } = await import("../src/config.js");
+  (config as any).dashboardUrl = "https://nyla-hq.netlify.app";
+  const { originAllowed } = await import("../src/dashboard.js");
+  assert.equal(originAllowed("https://nyla-hq.netlify.app", "hq-core-production.up.railway.app"), true, "Netlify proxy");
+  assert.equal(originAllowed("https://hq.example.com", "hq.example.com"), true, "same host");
+  assert.equal(originAllowed("https://evil.netlify.app", "hq-core-production.up.railway.app"), false);
+  assert.equal(originAllowed("", "x"), false);
+});
