@@ -59,6 +59,11 @@ After the first good deploy, set the hermes build variable `HERMES_IMAGE` to the
 | `/resume all` or `/resume <agent>` | Undo a pause |
 | `/ai` | Switch each agent between Haiku and Grok (applies when hermes restarts; automatic if RAILWAY_API_TOKEN is set) |
 | `/permissions` | See standing permissions and revoke them |
+| `/dashboard` (private chat with the HQ bot) | One-time login link to the dashboard (10 minutes, works once) |
+
+**Dashboard:** `https://<hq-core domain>/app/` (set `PUBLIC_URL` on hq-core). Overview, approvals (approve, ask for changes, deny), ranked task queue (pin to top), alert rules (edit thresholds, cooldowns, on/off, check now), health scores, AI costs and caps, agents (model, pause, schedule times), owner preferences, settings (targets, Cara's bands, commission, total AI budget, ranking and health weights, standing permissions) and the audit log. Every change is audited as `owner:<id> (dashboard)`.
+
+**AI budget:** `global_daily_cap_usd` (default $2/day ≈ $60/month) stops all agents for the rest of the UTC day once reached, with a warning at 80%. Per-agent caps only catch one agent running away.
 
 Approval cards have three buttons: Approve, Changes (you reply with what to change; the agent gets your note) and Deny. Cards expire after 72 hours by default: no answer means no. If Audrey blocked an item, Approve asks for a second tap within 60 seconds.
 

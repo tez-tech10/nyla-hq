@@ -56,7 +56,12 @@
         "hq_approval_decide",
         "hq_target_pace",
         "hq_workspaces_list",
-        "hq_profile_get"
+        "hq_profile_get",
+        "hq_preferences_get",
+        "hq_preference_record",
+        "hq_health_score",
+        "hq_triggers_status",
+        "hq_task_queue"
       ],
       "toolsets_extra": [
         "kanban"
@@ -68,11 +73,18 @@
           "id": "daily-brief",
           "name": "Morning briefing",
           "cron": "0 9 * * *",
-          "prompt": "Write Nyla's morning briefing. Call hq_daily_brief once, then post: 1) money yesterday vs the day before, 2) what needs Nyla today (approvals, overdue tasks, reminders), 3) team (shifts, handovers, anything odd), 4) production (video jobs, posts today), 5) one recommendation. Short, plain, numbers first. Mention the agent who owns each issue with @."
+          "prompt": "Write Nyla's morning briefing. Read hq_preferences_get (reporting) first and follow it. Call hq_daily_brief once (workspace all), hq_task_queue (top 5) and hq_triggers_status, then post: 1) money yesterday vs the day before, 2) what needs Nyla today (approvals, overdue tasks, reminders), 3) open alerts and the top of the task queue with why, 4) team and production, 5) one recommendation. Short, plain, numbers first. Mention the agent who owns each issue with @."
+        },
+        {
+          "id": "weekly-review",
+          "name": "Weekly improvement review",
+          "cron": "0 17 * * 5",
+          "prompt": "Weekly improvement review (SYS-02). Use hq_task_queue, hq_triggers_status, hq_usage_summary (days 7) and hq_health_score for each active workspace. Post: work that is still manual or unowned, bottlenecks and repeated alerts, the 3 best improvements ranked by impact, effort, cost and risk, and last week's improvements with their measured result. Anything that costs money or changes authority goes to the owner with hq_request_approval."
         }
       ],
       "model_switchable": true,
-      "cross_workspace": true
+      "cross_workspace": true,
+      "voice_notes": true
     },
     {
       "id": "audrey",
@@ -96,7 +108,8 @@
         "hq_brief_list",
         "hq_document_list",
         "hq_profile_get",
-        "hq_workspaces_list"
+        "hq_workspaces_list",
+        "hq_preferences_get"
       ],
       "self_improve": false,
       "daily_cap_usd": 2.0,
@@ -128,7 +141,8 @@
         "hq_staff_list",
         "hq_task_create",
         "hq_profile_get",
-        "hq_sales_attribution"
+        "hq_sales_attribution",
+        "hq_preferences_get"
       ],
       "self_improve": false,
       "daily_cap_usd": 1.0,
@@ -170,7 +184,9 @@
         "hq_request_approval",
         "hq_approval_status",
         "hq_workspaces_list",
-        "hq_profile_get"
+        "hq_profile_get",
+        "hq_health_score",
+        "hq_preferences_get"
       ],
       "self_improve": false,
       "daily_cap_usd": 1.5,
@@ -239,7 +255,9 @@
         "hq_profile_get",
         "hq_request_approval",
         "hq_approval_status",
-        "om_accounts"
+        "om_accounts",
+        "hq_task_queue",
+        "hq_preferences_get"
       ],
       "self_improve": false,
       "daily_cap_usd": 1.0,
@@ -251,7 +269,8 @@
           "prompt": "Call hq_tasks_list with due_within_days 2. Post overdue first, then due today and tomorrow, each with its owner (@mention agents, name people). If there is nothing worth reporting, reply with exactly [SILENT]."
         }
       ],
-      "model_switchable": true
+      "model_switchable": true,
+      "voice_notes": true
     },
     {
       "id": "maya",
@@ -270,7 +289,8 @@
         "om_vault_tags",
         "hq_content_log",
         "hq_content_overview",
-        "hq_profile_get"
+        "hq_profile_get",
+        "hq_preferences_get"
       ],
       "self_improve": false,
       "daily_cap_usd": 1.0,
@@ -303,7 +323,8 @@
         "tw_search",
         "hq_request_approval",
         "hq_approval_status",
-        "hq_profile_get"
+        "hq_profile_get",
+        "hq_preferences_get"
       ],
       "self_improve": false,
       "daily_cap_usd": 1.0,
@@ -334,7 +355,8 @@
         "tw_user_tweets",
         "hq_research_save",
         "hq_research_list",
-        "hq_profile_get"
+        "hq_profile_get",
+        "hq_preferences_get"
       ],
       "self_improve": false,
       "daily_cap_usd": 1.0,
@@ -364,7 +386,8 @@
         "hq_brief_list",
         "hq_research_list",
         "hq_research_save",
-        "hq_profile_get"
+        "hq_profile_get",
+        "hq_preferences_get"
       ],
       "self_improve": true,
       "daily_cap_usd": 2.0,
@@ -387,7 +410,8 @@
         "hq_video_job_status",
         "hq_brief_list",
         "hq_brief_update",
-        "hq_profile_get"
+        "hq_profile_get",
+        "hq_preferences_get"
       ],
       "self_improve": false,
       "daily_cap_usd": 1.0,
@@ -414,7 +438,8 @@
         "hq_video_job_status",
         "hq_request_approval",
         "hq_approval_status",
-        "hq_profile_get"
+        "hq_profile_get",
+        "hq_preferences_get"
       ],
       "self_improve": false,
       "daily_cap_usd": 1.0,
@@ -450,7 +475,8 @@
         "hq_research_list",
         "hq_request_approval",
         "hq_approval_status",
-        "hq_profile_get"
+        "hq_profile_get",
+        "hq_preferences_get"
       ],
       "self_improve": false,
       "daily_cap_usd": 1.0,
@@ -483,7 +509,8 @@
         "hq_request_approval",
         "hq_approval_status",
         "hq_profile_get",
-        "hq_workspaces_list"
+        "hq_workspaces_list",
+        "hq_preferences_get"
       ],
       "self_improve": false,
       "daily_cap_usd": 1.0,
@@ -517,7 +544,9 @@
         "hq_calendar_list",
         "hq_request_approval",
         "hq_approval_status",
-        "hq_profile_get"
+        "hq_profile_get",
+        "hq_preferences_get",
+        "hq_preference_record"
       ],
       "self_improve": false,
       "daily_cap_usd": 1.0,
@@ -529,7 +558,8 @@
           "prompt": "Write Nyla's agenda for today: hq_reminder_list (hours 24), hq_tasks_list (due_within_days 1), hq_calendar_list (days 1), and her calendar through Composio if connected. One short list in time order."
         }
       ],
-      "model_switchable": true
+      "model_switchable": true,
+      "voice_notes": true
     },
     {
       "id": "oscar",
@@ -554,7 +584,8 @@
         "hq_document_list",
         "hq_workspaces_list",
         "hq_profile_get",
-        "hq_payroll_calculate"
+        "hq_payroll_calculate",
+        "hq_preferences_get"
       ],
       "self_improve": false,
       "daily_cap_usd": 1.0,
@@ -592,7 +623,9 @@
         "om_overview",
         "hq_target_pace",
         "hq_workspaces_list",
-        "hq_profile_get"
+        "hq_profile_get",
+        "hq_health_score",
+        "hq_preferences_get"
       ],
       "self_improve": true,
       "daily_cap_usd": 2.0,

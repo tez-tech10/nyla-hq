@@ -2,7 +2,9 @@ import { pool, withWorkspace } from "./db.js";
 import { config } from "./config.js";
 import { deriveToken, mentionFor } from "./agents.js";
 import { notify } from "./guard.js";
-import { targetPace } from "./tools/payroll.js";
+import { runTriggers } from "./triggers.js";
+import { rerank } from "./ranking.js";
+import { snapshotHealth } from "./health.js";
 
 type Log = { info: (o: unknown, m?: string) => void; error: (o: unknown, m?: string) => void };
 
@@ -36,26 +38,41 @@ async function onceFor(key: string): Promise<boolean> {
   return rowCount === 1;
 }
 
-/** Behind-target alert (MAX-02 / workflow 11), checked daily at 10:00 local, 3-day cooldown per creator. */
-async function targetCheck(log: Log) {
+/** Alert rules (every 15 min), re-ranking, and the daily health snapshot with its alert. */
+let lastTriggerRun = 0;
+async function triggerCheck(log: Log) {
+  if (Date.now() - lastTriggerRun < 15 * 60_000) return;
+  lastTriggerRun = Date.now();
+  try {
+    await runTriggers(log);
+    await rerank("system");
+  } catch (err) {
+    log.error({ err }, "trigger run failed");
+  }
+}
+
+async function healthDaily(log: Log) {
   const { hour, date } = localNow();
-  if (hour < 10 || !(await onceFor(`target-check:${date}`))) return;
-  const { rows } = await pool.query<{ id: string; name: string }>(
-    `SELECT id, name FROM workspaces WHERE status = 'active' AND kind = 'creator' AND (targets->>'monthly_revenue_usd') IS NOT NULL`,
-  );
+  if (hour < 4 || !(await onceFor(`health:${date}`))) return;
+  const { rows } = await pool.query<{ id: string; name: string }>(`SELECT id, name FROM workspaces WHERE status = 'active'`);
+  const [th] = (await pool.query<{ value: string }>(`SELECT value FROM settings WHERE key = 'health_alert_below'`)).rows;
+  const alertBelow = Number(th?.value ?? 60);
   for (const ws of rows) {
     try {
-      const pace = await withWorkspace(ws.id, () => targetPace(ws.id));
-      if (pace.status !== "behind" && pace.status !== "slightly_behind") continue;
-      const bucket = Math.floor(Date.now() / (3 * 86_400_000));
-      await notify(
-        "exec",
-        `${mentionFor("atlas")} ${mentionFor("max")} ${ws.name} is projected at $${pace.projected_month_usd} vs the $${pace.target_usd} target ` +
-          `(${pace.pace_pct}% pace, gap $${pace.gap_usd}). Start the recovery: Max diagnoses revenue, renewals and fan lists; Penny checks shifts; Maya checks content and pricing; Victor proposes recovery options. Workspace: ${ws.id}.`,
-        { dedupeKey: `target:${ws.id}:${bucket}` },
-      );
+      const h = await snapshotHealth(ws.id);
+      if (h.score !== null && h.score < alertBelow) {
+        const weakest = Object.entries(h.components)
+          .filter(([, c]) => c.score !== null)
+          .sort((a, b) => a[1].score! - b[1].score!)
+          .slice(0, 2)
+          .map(([k, c]) => `${k} ${c.score}`)
+          .join(", ");
+        await notify("exec", `${mentionFor("atlas")} ${ws.name} health is ${h.score}/100 (coverage ${h.coverage_pct}%). Weakest: ${weakest}. Assign corrective actions; the score alone is not a basis for staff or major money decisions.`, {
+          dedupeKey: `health:${ws.id}:${date}`,
+        });
+      }
     } catch (err) {
-      log.error({ err, ws: ws.id }, "target check failed");
+      log.error({ err, ws: ws.id }, "health snapshot failed");
     }
   }
 }
@@ -93,7 +110,8 @@ async function workerCheck(log: Log) {
 
 export function startReports(log: Log): () => void {
   const tick = () => {
-    void targetCheck(log);
+    void triggerCheck(log);
+    void healthDaily(log);
     void trainingReport(log);
     void workerCheck(log).catch(() => undefined);
   };

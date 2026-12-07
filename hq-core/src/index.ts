@@ -8,6 +8,7 @@ import { startHqBot } from "./hq-bot.js";
 import { startSyncScheduler } from "./sync.js";
 import { startReports } from "./reports.js";
 import { registerInternal } from "./models.js";
+import { registerDashboard } from "./dashboard.js";
 import { agents, groupChatIds } from "./agents.js";
 
 async function main() {
@@ -40,6 +41,7 @@ async function main() {
   await app.register(registerWebhooks);
   await app.register(registerMcp);
   await app.register(registerInternal);
+  await app.register(registerDashboard);
 
   // "::" listens on IPv4 and IPv6, which Railway's private network needs. Fall back where IPv6 is off.
   try {

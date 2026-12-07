@@ -42,6 +42,11 @@ export async function registerInternal(app: FastifyInstance): Promise<void> {
     if (!verifyToken("internal", "hermes", token)) return reply.code(401).send({ error: "unauthorized" });
     return agentModelOverrides();
   });
+  app.get("/internal/schedules", async (req, reply) => {
+    const token = String(req.headers["x-hq-token"] ?? "");
+    if (!verifyToken("internal", "hermes", token)) return reply.code(401).send({ error: "unauthorized" });
+    return (await pool.query(`SELECT agent, schedule_id, cron, enabled FROM schedule_overrides`)).rows;
+  });
 }
 
 export const internalTokenForHermes = () => deriveToken("internal", "hermes");

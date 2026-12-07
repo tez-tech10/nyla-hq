@@ -134,22 +134,39 @@ export interface BudgetState {
   spentCents: number;
   capCents: number;
   blocked: boolean;
+  /** All agents together today, against the global daily cap (keeps the monthly bill predictable). */
+  globalSpentCents: number;
+  globalCapCents: number;
+  globalBlocked: boolean;
 }
 
 /** Today's spend (UTC day) against the agent's cap. A disabled budget row blocks the agent. */
 export async function budgetFor(agent: string): Promise<BudgetState> {
-  const [row] = await query<{ spent: string | null; cap: number | null; enabled: boolean | null }>(
+  const [row] = await query<{ spent: string | null; cap: number | null; enabled: boolean | null; all_spent: string | null; global_cap: string | null }>(
     `SELECT
        (SELECT COALESCE(SUM(cost_cents), 0) FROM llm_usage
          WHERE agent = $1 AND created_at >= date_trunc('day', now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC') AS spent,
        (SELECT daily_cap_cents FROM agent_budgets WHERE agent = $1) AS cap,
-       (SELECT enabled FROM agent_budgets WHERE agent = $1) AS enabled`,
+       (SELECT enabled FROM agent_budgets WHERE agent = $1) AS enabled,
+       (SELECT COALESCE(SUM(cost_cents), 0) FROM llm_usage
+         WHERE created_at >= date_trunc('day', now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC') AS all_spent,
+       (SELECT value FROM settings WHERE key = 'global_daily_cap_usd') AS global_cap`,
     [agent],
   );
   const spentCents = Number(row?.spent ?? 0);
   const capCents = row?.cap ?? defaultCapCents(agent);
   const disabled = row?.enabled === false;
-  return { spentCents, capCents, blocked: disabled || (capCents > 0 && spentCents >= capCents) };
+  const globalSpentCents = Number(row?.all_spent ?? 0);
+  const globalCapCents = Math.round(Number(row?.global_cap ?? 2) * 100);
+  const globalBlocked = globalCapCents > 0 && globalSpentCents >= globalCapCents;
+  return {
+    spentCents,
+    capCents,
+    blocked: disabled || (capCents > 0 && spentCents >= capCents) || globalBlocked,
+    globalSpentCents,
+    globalCapCents,
+    globalBlocked,
+  };
 }
 
 export async function usageSummary(days: number) {

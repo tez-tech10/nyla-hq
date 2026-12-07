@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { query } from "../db.js";
+import { rerank } from "../ranking.js";
 import { notify } from "../guard.js";
 import { mentionFor } from "../agents.js";
 import { SCENARIOS, scenarioByKey } from "../data/scenarios.js";
@@ -97,13 +98,23 @@ export const teamTools: ToolSet = {
       owner: z.string().max(80).optional(),
       creator: z.string().max(80).optional().describe("Which creator it is for, if any"),
       due_at: optionalDate,
+      kind: z.enum(["security", "compliance", "deadline", "revenue", "growth", "routine"]).default("routine"),
+      hard_deadline: z.boolean().default(false).describe("true if missing the date has real consequences (filing, contract, platform deadline)"),
+      revenue_potential_usd: z.number().min(0).max(10_000_000).optional().describe("Your estimate; used for ranking only"),
+      risk: z.number().int().min(0).max(3).default(0).describe("0 none … 3 serious financial, legal or account risk"),
+      time_saved_hours: z.number().min(0).max(1000).optional(),
+      depends_on: z.array(z.coerce.number().int()).max(20).default([]),
+      recurring: z.boolean().default(false),
     },
     run: async (a, ctx) => {
-      const [row] = await query(
-        `INSERT INTO tasks (title, details, owner, creator, due_at, created_by) VALUES ($1,$2,$3,$4,$5,$6) RETURNING *`,
-        [a.title, a.details ?? null, a.owner ?? null, a.creator ?? null, a.due_at ?? null, ctx.agent],
+      const [row] = await query<{ id: string }>(
+        `INSERT INTO tasks (title, details, owner, creator, due_at, created_by, kind, hard_deadline, revenue_potential_usd, risk, time_saved_hours, depends_on, recurring)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13) RETURNING *`,
+        [a.title, a.details ?? null, a.owner ?? null, a.creator ?? null, a.due_at ?? null, ctx.agent, a.kind, a.hard_deadline, a.revenue_potential_usd ?? null, a.risk, a.time_saved_hours ?? null, a.depends_on, a.recurring],
       );
-      return row;
+      await rerank(ctx.agent, [row!.id]);
+      const [ranked] = await query(`SELECT * FROM tasks WHERE id = $1`, [row!.id]);
+      return ranked;
     },
   },
   hq_task_update: {
@@ -114,12 +125,18 @@ export const teamTools: ToolSet = {
       owner: z.string().max(80).optional(),
       due_at: optionalDate,
       details: z.string().max(2000).optional(),
+      kind: z.enum(["security", "compliance", "deadline", "revenue", "growth", "routine"]).optional(),
+      revenue_potential_usd: z.number().min(0).max(10_000_000).optional(),
+      risk: z.number().int().min(0).max(3).optional(),
+      depends_on: z.array(z.coerce.number().int()).max(20).optional(),
     },
-    run: async (a) => {
-      const set = updateSet(a, ["status", "owner", "due_at", "details"]);
+    run: async (a, ctx) => {
+      const set = updateSet(a, ["status", "owner", "due_at", "details", "kind", "revenue_potential_usd", "risk", "depends_on"]);
       if (!set.any) return { error: "nothing to update" };
-      const [row] = await query(`UPDATE tasks SET ${set.sql}, updated_at = now() WHERE id = $1 RETURNING *`, [a.id, ...set.values]);
-      return row ?? { error: "not found" };
+      const [row] = await query<{ id: string }>(`UPDATE tasks SET ${set.sql}, updated_at = now() WHERE id = $1 RETURNING *`, [a.id, ...set.values]);
+      if (!row) return { error: "not found" };
+      await rerank(ctx.agent, [row.id]);
+      return (await query(`SELECT * FROM tasks WHERE id = $1`, [row.id]))[0];
     },
   },
   hq_tasks_list: {
@@ -128,13 +145,13 @@ export const teamTools: ToolSet = {
     input: { owner: z.string().optional(), due_within_days: z.number().int().min(0).max(90).optional(), include_done: z.boolean().default(false) },
     run: ({ owner, due_within_days, include_done }) =>
       query(
-        `SELECT id, title, details, owner, creator, due_at, status, created_by,
+        `SELECT id, title, details, owner, creator, due_at, status, created_by, priority, priority_reason,
                 (due_at IS NOT NULL AND due_at < now() AND status = 'open') AS overdue
            FROM tasks
           WHERE ($1::text IS NULL OR owner ILIKE $1)
             AND ($2::int IS NULL OR due_at <= now() + ($2 || ' days')::interval)
             AND ($3 OR status = 'open')
-          ORDER BY overdue DESC, due_at NULLS LAST LIMIT 100`,
+          ORDER BY priority DESC, overdue DESC, due_at NULLS LAST LIMIT 100`,
         [owner ?? null, due_within_days ?? null, include_done],
       ),
   },

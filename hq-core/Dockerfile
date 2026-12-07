@@ -14,6 +14,7 @@ COPY --from=build /app/node_modules ./node_modules
 COPY --from=build /app/dist ./dist
 COPY hq-core/package.json ./
 COPY hq-core/migrations ./migrations
+COPY hq-core/public ./public
 COPY agents.json ./agents.json
 USER node
 EXPOSE 8080

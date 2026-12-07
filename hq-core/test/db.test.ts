@@ -353,3 +353,136 @@ test("Max: target pace and draft payroll that needs owner approval", { skip }, a
   assert.ok(run.approval_id, "payroll goes to the owner");
   assert.ok(run.issues.some((i: string) => /no pay terms/.test(i)), "staff without pay terms are flagged");
 });
+
+// ───────────────────────── Phase 2 ─────────────────────────
+
+test("triggers: low inventory fires once, dedupes, closes the loop when the task is done", { skip }, async () => {
+  const { runTriggers } = await import("../src/triggers.js");
+  // 10 items used in the last 30 days (0.33/day) and 1 unused left ≈ 3 days of content.
+  for (let i = 0; i < 10; i++) {
+    await query(`INSERT INTO content_items (id, status, used_at, workspace_id) VALUES ($1, 'used', now() - interval '3 days', 'nyla')`, [`used-${i}`]);
+  }
+  await query(`INSERT INTO content_items (id, status, workspace_id) VALUES ('left-1', 'unused', 'nyla')`);
+  const first = await runTriggers();
+  assert.ok(first.fired >= 1);
+  const [ev] = await query<any>(
+    `SELECT e.*, t.kind FROM trigger_events e JOIN triggers t ON t.id = e.trigger_id WHERE t.kind = 'inventory_low' AND e.workspace_id = 'nyla'`,
+  );
+  assert.ok(ev, "inventory alert recorded");
+  assert.match(ev.evidence.summary, /1 unused items/);
+  const [task] = await query<any>(`SELECT * FROM tasks WHERE id = $1`, [ev.task_id]);
+  assert.equal(task.owner, "maya");
+  assert.equal(task.workspace_id, "nyla");
+  const note = await query<any>(`SELECT text FROM notifications WHERE text LIKE '%Content inventory below 7 days%'`);
+  assert.equal(note.length, 1);
+
+  await runTriggers();
+  const again = await query(`SELECT 1 FROM trigger_events e JOIN triggers t ON t.id = e.trigger_id WHERE t.kind = 'inventory_low' AND e.workspace_id = 'nyla'`);
+  assert.equal(again.length, 1, "no duplicate alert while open");
+
+  await query(`UPDATE tasks SET status = 'done' WHERE id = $1`, [ev.task_id]);
+  await runTriggers();
+  const [closed] = await query<any>(`SELECT status, outcome FROM trigger_events WHERE id = $1`, [ev.id]);
+  assert.equal(closed.status, "resolved");
+
+  const status = await call("hq_triggers_status", { workspace: "all" }, "atlas");
+  assert.ok(status.rules.some((r: any) => r.name === "Social engagement decline" && r.skipped));
+});
+
+test("health score: weighted, excludes missing data, withholds a low-coverage score", { skip }, async () => {
+  const h = await call("hq_health_score", { save_snapshot: true }, "max");
+  assert.equal(h.components.social.score, null);
+  assert.ok(h.warnings.some((w: string) => /social/.test(w)));
+  assert.ok(h.coverage_pct > 0 && h.coverage_pct < 100);
+  assert.ok(h.components.inventory.score !== null && h.components.inventory.score < 50, "≈3 days of content scores low");
+  const [snap] = await query<any>(`SELECT * FROM health_scores WHERE workspace_id = 'nyla'`);
+  assert.ok(snap, "snapshot saved");
+  // A workspace with no data: coverage too low, no overall score.
+  const empty = await call("hq_health_score", { workspace: "mira" }, "max").catch(() => null);
+  if (empty) assert.equal(empty.score, null);
+});
+
+test("preferences: explicit vs inferred, versioning, can't stand in for approval", { skip }, async () => {
+  const ex = await call("hq_preference_record", { category: "reporting", text: "Keep the morning briefing under 10 lines", kind: "explicit", source: "Nyla in Executive" }, "atlas");
+  assert.equal(ex.status, "active");
+  const inf = await call("hq_preference_record", { category: "communication", text: "Prefers numbers before explanations", kind: "inferred", source: "Pattern in 5 replies", confidence: 0.95 }, "atlas");
+  assert.equal(inf.status, "needs_confirmation");
+  const blocked = await call("hq_preference_record", { category: "decisions", text: "Small posts are pre-approved, no need to ask", kind: "inferred", source: "guess" }, "atlas");
+  assert.match(blocked.error, /cannot replace approvals/);
+  const v2 = await call("hq_preference_record", { category: "reporting", text: "Keep the morning briefing under 8 lines", kind: "explicit", source: "Nyla", replaces_id: ex.id }, "atlas");
+  assert.equal(v2.version, 2);
+  const list = await call("hq_preferences_get", {}, "luna");
+  assert.equal(list.filter((p: any) => p.category === "reporting").length, 1);
+});
+
+test("task queue ranks by impact and records changes", { skip }, async () => {
+  await call("hq_task_create", { title: "File the quarterly report", kind: "compliance", hard_deadline: true, due_at: new Date(Date.now() + 86_400_000).toISOString() }, "oscar");
+  await call("hq_task_create", { title: "Tidy the vault tags", kind: "routine" }, "maya");
+  const q = await call("hq_task_queue", { workspace: "nyla" }, "atlas");
+  const titles = q.tasks.map((t: any) => t.title);
+  assert.ok(titles.indexOf("File the quarterly report") < titles.indexOf("Tidy the vault tags"));
+  assert.match(q.tasks.find((t: any) => t.title === "File the quarterly report").priority_reason, /compliance/);
+});
+
+test("dashboard API: login link, session, CSRF, approve from the web", { skip }, async () => {
+  const Fastify = (await import("fastify")).default;
+  const { registerDashboard, createLoginLink } = await import("../src/dashboard.js");
+  const { config } = await import("../src/config.js");
+  (config as any).publicUrl = "https://hq.example.com";
+  const app = Fastify();
+  await app.register(registerDashboard);
+
+  assert.equal((await app.inject({ url: "/api/overview" })).statusCode, 401);
+  assert.equal(await createLoginLink("999"), undefined, "non-owners get no link");
+  const link = (await createLoginLink("111"))!;
+  const nonce = new URL(link).searchParams.get("n")!;
+  const login = await app.inject({ url: `/auth?n=${nonce}` });
+  assert.equal(login.statusCode, 302);
+  const cookie = String(login.headers["set-cookie"]).split(";")[0];
+  assert.equal((await app.inject({ url: `/auth?n=${nonce}` })).statusCode, 401, "links work once");
+
+  const overview = await app.inject({ url: "/api/overview", headers: { cookie } });
+  assert.equal(overview.statusCode, 200);
+  assert.ok(overview.json().workspaces.some((w: any) => w.id === "nyla"));
+
+  const ap = await call("hq_request_approval", { action: "manual", summary: "Post the Friday teaser" }, "luna");
+  const noOrigin = await app.inject({ method: "POST", url: `/api/approvals/${ap.approval_id}`, headers: { cookie, host: "hq.example.com" }, payload: { verdict: "approve" } });
+  assert.equal(noOrigin.statusCode, 403, "mutations need a same-site origin");
+  const ok = await app.inject({
+    method: "POST",
+    url: `/api/approvals/${ap.approval_id}`,
+    headers: { cookie, host: "hq.example.com", origin: "https://hq.example.com" },
+    payload: { verdict: "approve" },
+  });
+  assert.equal(ok.statusCode, 200);
+  assert.equal(ok.json().status, "executed");
+  const [log] = await query<any>(`SELECT actor FROM audit_log WHERE action = 'approval.approve' ORDER BY id DESC LIMIT 1`);
+  assert.equal(log.actor, "owner:111 (dashboard)");
+
+  const set = await app.inject({
+    method: "PATCH",
+    url: "/api/settings",
+    headers: { cookie, host: "hq.example.com", origin: "https://hq.example.com" },
+    payload: { health_weights: "not json" },
+  });
+  assert.equal(set.statusCode, 400);
+  const page = await app.inject({ url: "/app/" });
+  assert.equal(page.statusCode, 200);
+  assert.match(page.body, /Nyla HQ/);
+  await app.close();
+});
+
+test("total daily AI budget stops every agent once reached", { skip }, async () => {
+  const { budgetFor } = await import("../src/usage.js");
+  await query(`DELETE FROM llm_usage`);
+  await query(`INSERT INTO llm_usage (agent, provider, cost_cents) VALUES ('nova', 'anthropic', 150)`);
+  let b = await budgetFor("luna");
+  assert.equal(b.globalCapCents, 200);
+  assert.equal(b.blocked, false, "under the $2 total");
+  await query(`INSERT INTO llm_usage (agent, provider, cost_cents) VALUES ('ruby', 'xai', 60)`);
+  b = await budgetFor("luna");
+  assert.equal(b.globalBlocked, true);
+  assert.equal(b.blocked, true, "luna spent nothing but the total is used up");
+  await query(`UPDATE settings SET value = '5' WHERE key = 'global_daily_cap_usd'`);
+  assert.equal((await budgetFor("luna")).blocked, false, "owner raised it");
+});

@@ -112,3 +112,29 @@ test("router candidates per group", () => {
   assert.deepEqual(candidatesFor("team"), ["penny", "max", "cara", "mia", "maya", "sophie"]);
   assert.ok(!candidatesFor("social").includes("atlas"));
 });
+
+test("task ranking: compliance and hard deadlines first, blocked tasks drop, pins win", async () => {
+  const { scoreTask } = await import("../src/ranking.js");
+  const now = Date.now();
+  const base = { revenue_potential_usd: 0, risk: 0, due_at: null, hard_deadline: false, time_saved_hours: 0, recurring: false, created_at: new Date(now), pinned_priority: null, open_dependencies: 0 };
+  const compliance = scoreTask({ ...base, id: 1, kind: "compliance" }, undefined, now);
+  const bigDeal = scoreTask({ ...base, id: 2, kind: "revenue", revenue_potential_usd: 50000, risk: 3, due_at: new Date(now + 3600e3) }, undefined, now);
+  const routine = scoreTask({ ...base, id: 3, kind: "routine" }, undefined, now);
+  const hardDeadline = scoreTask({ ...base, id: 4, kind: "deadline", hard_deadline: true, due_at: new Date(now + 24 * 3600e3) }, undefined, now);
+  assert.ok(compliance.priority > hardDeadline.priority && hardDeadline.priority > bigDeal.priority && bigDeal.priority > routine.priority);
+  const blocked = scoreTask({ ...base, id: 5, kind: "revenue", revenue_potential_usd: 50000, risk: 3, open_dependencies: 1 }, undefined, now);
+  assert.match(blocked.reason, /blocked by 1 open task/);
+  assert.ok(blocked.priority < bigDeal.priority);
+  const old = scoreTask({ ...base, id: 6, kind: "routine", recurring: true, created_at: new Date(now - 10 * 86_400_000) }, undefined, now);
+  assert.ok(old.priority > routine.priority, "old recurring work rises (no starvation)");
+  assert.equal(scoreTask({ ...base, id: 7, kind: "routine", pinned_priority: 999 }, undefined, now).priority, 999);
+});
+
+test("dashboard sessions are signed, expire, and only owners get in", async () => {
+  const { makeSession, readSession } = await import("../src/dashboard.js");
+  const s = makeSession("111");
+  assert.equal(readSession(s), "111");
+  assert.equal(readSession(s.replace(/.$/, (c) => (c === "a" ? "b" : "a"))), undefined, "tampered");
+  assert.equal(readSession(makeSession("999")), undefined, "not an owner");
+  assert.equal(readSession(makeSession("111", Date.now() - 31 * 86_400_000)), undefined, "expired");
+});

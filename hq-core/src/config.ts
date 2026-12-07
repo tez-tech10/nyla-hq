@@ -82,6 +82,9 @@ export const config = {
   railwayHermesServiceId: env("RAILWAY_HERMES_SERVICE_ID"),
   railwayEnvironmentId: env("RAILWAY_ENVIRONMENT_ID"),
 
+  /** Public https URL of hq-core, used for dashboard login links. */
+  publicUrl: env("PUBLIC_URL", process.env.RAILWAY_PUBLIC_DOMAIN ? `https://${process.env.RAILWAY_PUBLIC_DOMAIN}` : ""),
+
   /** Private URL of the worker (leo-render), woken when a video job is queued. */
   workerUrl: env("WORKER_URL", "http://leo-render.railway.internal:8080"),
 

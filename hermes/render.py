@@ -68,20 +68,36 @@ def dotenv(values: dict[str, str]) -> str:
     return "\n".join(lines) + "\n"
 
 
-def model_overrides(core: str, secret: str) -> dict:
-    """Owner's /ai choices (haiku or grok per agent) from hq-core. Falls back to agents.json if unreachable."""
+def fetch_internal(core: str, secret: str, path: str):
+    """GET an hq-core internal endpoint; None if unreachable (render then uses agents.json defaults)."""
     import urllib.request
 
-    req = urllib.request.Request(f"{core}/internal/agent-models", headers={"x-hq-token": token_for(secret, "internal", "hermes")})
+    req = urllib.request.Request(f"{core}{path}", headers={"x-hq-token": token_for(secret, "internal", "hermes")})
     for attempt in range(3):
         try:
             with urllib.request.urlopen(req, timeout=5) as res:  # noqa: S310 - private network URL from config
-                data = json.loads(res.read().decode("utf-8"))
-                return {k: v for k, v in data.items() if v in ("haiku", "grok")}
+                return json.loads(res.read().decode("utf-8"))
         except Exception as exc:  # noqa: BLE001
             if attempt == 2:
-                print(f"[nyla-hq] model overrides unavailable ({exc}); using agents.json defaults", flush=True)
-    return {}
+                print(f"[nyla-hq] {path} unavailable ({exc}); using agents.json defaults", flush=True)
+    return None
+
+
+def model_overrides(core: str, secret: str) -> dict:
+    """Owner's /ai choices (haiku or grok per agent)."""
+    data = fetch_internal(core, secret, "/internal/agent-models") or {}
+    return {k: v for k, v in data.items() if v in ("haiku", "grok")}
+
+
+def apply_schedule_overrides(schedules: list, overrides: list, agent_id: str) -> list:
+    """Dashboard edits: a changed cron replaces the default; a disabled schedule is left out."""
+    out = []
+    for s in schedules:
+        o = next((x for x in overrides if x.get("agent") == agent_id and x.get("schedule_id") == s["id"]), None)
+        if o and o.get("enabled") is False:
+            continue
+        out.append({**s, "cron": (o or {}).get("cron") or s["cron"]})
+    return out
 
 
 def main() -> None:
@@ -102,6 +118,7 @@ def main() -> None:
 
     group_ids = {key: env(g["env"]) for key, g in groups.items()}
     overrides = model_overrides(core, secret)
+    sched_overrides = fetch_internal(core, secret, "/internal/schedules") or []
 
     # Default profile: only hosts the multiplexed gateway; it has no bot of its own.
     write(HOME / "config.yaml", json.dumps({"gateway": {"multiplex_profiles": True}}, indent=2), 0o644)
@@ -171,6 +188,7 @@ def main() -> None:
 
         config = {
             "timezone": tz,
+            **({"stt": {"enabled": True, "provider": "xai"}} if agent.get("voice_notes") else {}),
             "model": {"default": model_id, "provider": provider},
             "platform_toolsets": {"telegram": toolsets},
             "agent": {"disabled_toolsets": DISABLED_TOOLSETS},
@@ -198,6 +216,10 @@ def main() -> None:
         else:
             dotenv_values["XAI_API_KEY"] = proxy_token
             dotenv_values["XAI_BASE_URL"] = f"{core}/llm/{aid}/xai/v1"
+        if agent.get("voice_notes"):
+            # Voice notes are transcribed with xAI through the same proxy (budget caps still apply).
+            dotenv_values.setdefault("XAI_API_KEY", proxy_token)
+            dotenv_values.setdefault("XAI_BASE_URL", f"{core}/llm/{aid}/xai/v1")
 
         soul_file = SOULS_DIR / f"{aid}.md"
         soul = soul_file.read_text(encoding="utf-8") if soul_file.exists() else f"# {agent['name']}\n\n{agent['role']}\n"
@@ -214,7 +236,7 @@ def main() -> None:
         )
         write(
             profile_dir / "nyla_schedules.json",
-            json.dumps({"timezone": tz, "home_chat": home_chat, "schedules": agent.get("schedules", [])}, indent=2),
+            json.dumps({"timezone": tz, "home_chat": home_chat, "schedules": apply_schedule_overrides(agent.get("schedules", []), sched_overrides, aid)}, indent=2),
             0o644,
         )
         rendered.append(aid)

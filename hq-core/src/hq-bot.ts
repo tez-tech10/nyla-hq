@@ -19,6 +19,7 @@ import {
 } from "./approvals.js";
 import { audit, clearPauseCache, notify } from "./guard.js";
 import { setAgentModel, agentModelOverrides, redeployHermes } from "./models.js";
+import { createLoginLink } from "./dashboard.js";
 
 type Log = { info: (o: unknown, m?: string) => void; error: (o: unknown, m?: string) => void };
 
@@ -228,6 +229,17 @@ export function startHqBot(log: Log): { stop: () => Promise<void> } | undefined 
       `${agent.name} now uses ${next === "grok" ? "Grok" : "Haiku"}. ` +
         (restarted ? "Restarting the agents (about a minute)." : "It applies the next time hermes restarts (Railway → hermes → Redeploy)."),
     );
+  });
+
+  bot.command("dashboard", async (ctx) => {
+    if (!isOwner(ctx)) return;
+    if (ctx.chat?.type !== "private") {
+      return ctx.reply("Open a private chat with me and send /dashboard there: login links are never posted in groups.");
+    }
+    const link = await createLoginLink(String(ctx.from!.id));
+    if (!link) return ctx.reply("The dashboard address (PUBLIC_URL) is not set yet. Tez needs to add it in Railway.");
+    await audit({ actor: `owner:${ctx.from!.id}`, action: "dashboard.link", outcome: "ok" });
+    await ctx.reply(`Your login link (works once, for 10 minutes):\n${link}\n\nDon't forward it.`, { link_preview_options: { is_disabled: true } });
   });
 
   bot.command("permissions", async (ctx) => {
