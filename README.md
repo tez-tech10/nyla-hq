@@ -24,7 +24,11 @@ AI staff for Nyla Green's business: 17 agents plus a Chatter Room desk, working 
 ```bash
 cd hq-core && npm install && npm test
 # with a throwaway Postgres, also runs every database tool end to end:
-TEST_DATABASE_URL=postgres://postgres@localhost/nyla_it npm test
+TEST_DATABASE_URL=postgres://postgres@localhost/nyla_it \
+TEST_MCP_DATABASE_URL=postgres://postgres@localhost/nyla_it_mcp \
+TEST_PROXY_DATABASE_URL=postgres://postgres@localhost/nyla_it_proxy npm test
+# every agent's hermes profile (no network needed)
+python3 ../hermes/test_render.py
 cd ../leo-render && npm install && npm test
 npx tsx test/e2e.local.ts   # real ffmpeg render of a generated clip (needs ffmpeg)
 ```
